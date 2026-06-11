@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Offline — RM ERP</title>
+<link rel="stylesheet" href="assets/css/offline.css">
+</head>
+<body>
+<div class="card">
+  <div class="icon">
+    <svg class="icon icon-wifi-off" viewBox="0 0 24 24"><use href="assets/icons/icons.svg#icon-wifi-off"></use></svg>
+  </div>
+  <h1>You're Offline</h1>
+  <p>RM ERP needs an internet connection to sync data. Some cached pages may still be available — try going back.</p>
+  <button class="btn" onclick="tryReload()">
+    <svg class="icon icon-refresh-cw icon-15" viewBox="0 0 24 24"><use href="assets/icons/icons.svg#icon-refresh-cw"></use></svg>
+    Try Again
+  </button>
+  <p class="status"><span class="dot"></span>Waiting for connection…</p>
+</div>
+<script>
+function tryReload() { window.location.reload(); }
+
+// Auto-reload when connectivity restored
+window.addEventListener('online', () => {
+  document.querySelector('.status').innerHTML = '✅ Connection restored — reloading…';
+  setTimeout(() => window.location.href = '/', 800);
+});
+</script>
+</body>
+</html>
