@@ -293,6 +293,65 @@ try {
             break;
         }
 
+        /* ── Update status (quick change from table) ───────────────────── */
+        case 'update_status': {
+            require_perm('edit');
+            $id     = (int)($_POST['id']    ?? 0);
+            $status = trim($_POST['status'] ?? '');
+            $valid  = ['pending','in_progress','ready','delivered','cancelled'];
+            if (!$id || !in_array($status, $valid))
+                json_response(['success'=>false,'error'=>'Invalid'],422);
+            db()->prepare('UPDATE work_orders SET status=?,updated_at=NOW() WHERE id=?')->execute([$status,$id]);
+            log_activity('work_order', 'set_status', "Work Order #$id status set to '$status'", $id);
+            json_response(['success'=>true]);
+            break;
+        }
+
+        /* ── Export CSV ─────────────────────────────────────────────────── */
+        case 'export_csv': {
+            $search  = trim($_GET['search']  ?? '');
+            $status  = trim($_GET['status']  ?? '');
+            $date_from = trim($_GET['date_from'] ?? '');
+            $date_to   = trim($_GET['date_to']   ?? '');
+            $ids     = trim($_GET['ids']     ?? '');
+            
+            $where = ['1=1']; $params = [];
+            if ($ids) {
+                $id_list = array_map('intval', explode(',', $ids));
+                $placeholders = implode(',', array_fill(0, count($id_list), '?'));
+                $where[] = "wo.id IN ($placeholders)";
+                $params = $id_list;
+            } else {
+                if ($search) {
+                    $where[] = '(wo.wo_no LIKE ? OR wo.title LIKE ? OR c.name LIKE ?)';
+                    $params[] = "%$search%"; $params[] = "%$search%"; $params[] = "%$search%";
+                }
+                if ($status)  { $where[] = 'wo.status=?';     $params[] = $status;  }
+                if ($date_from) { $where[] = 'wo.order_date >= ?'; $params[] = $date_from; }
+                if ($date_to)   { $where[] = 'wo.order_date <= ?'; $params[] = $date_to; }
+            }
+            $w = implode(' AND ', $where);
+            
+            $stmt = db()->prepare("
+                SELECT wo.wo_no AS 'GRN No', wo.order_date AS 'Date', c.name AS 'Party',
+                       (SELECT COUNT(*) FROM work_order_items WHERE wo_id=wo.id) AS 'Items Count',
+                       (SELECT COALESCE(SUM(qty_ordered),0) FROM work_order_items WHERE wo_id=wo.id) AS 'Total Qty',
+                       wo.status AS 'Status'
+                FROM work_orders wo
+                JOIN companies c ON wo.company_id = c.id
+                WHERE $w ORDER BY wo.id DESC");
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll();
+            
+            header('Content-Type: text/csv');
+            header('Content-Disposition: attachment; filename="work_orders_' . date('Y-m-d') . '.csv"');
+            $fp = fopen('php://output', 'w');
+            fputcsv($fp, array_keys($rows[0] ?? []));
+            foreach ($rows as $row) fputcsv($fp, $row);
+            fclose($fp);
+            exit;
+        }
+
         default:
             json_response(['success'=>false,'error'=>'Unknown action'],400);
     }

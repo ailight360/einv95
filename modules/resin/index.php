@@ -16,23 +16,70 @@ include_layout_header('Resin', 'resin');
 
 $sources = get_dropdown('sources');
 
-/* ── Resin columns definition ── */
-$resinCols = [
-    'pp'    => 'PP',
-    'lldpe' => 'LLDPE',
-    'hdpe'  => 'HDPE',
-    'fg_pp' => 'FG PP',
-    'tpt'   => 'TPT',
-    'cc'    => 'CC',
-];
+/* ── Fetch Dynamic Resin Columns from DB ─────────────────── */
+$stmt = db()->query("SELECT name, label FROM resin_types ORDER BY id ASC");
+$resinTypesFromDb = $stmt->fetchAll();
+
+$resinCols = [];
+foreach ($resinTypesFromDb as $rt) {
+    $resinCols[$rt['name']] = $rt['label'];
+}
+
+// Fallback if no dynamic types exist yet
+if (empty($resinCols)) {
+    $resinCols = [
+        'pp'    => 'PP',
+        'lldpe' => 'LLDPE',
+        'hdpe'  => 'HDPE',
+        'fg_pp' => 'FG PP',
+        'tpt'   => 'TPT',
+        'cc'    => 'CC',
+    ];
+}
+
 $BAG_KG = 25; /* 1 bag = 25 kg */
 ?>
 
-<div class="page-header">
-  <div>
-    <h2 class="page-title">Resin</h2>
+<div class="page-toolbar">
+  <div class="toolbar-left">
+    <nav class="breadcrumb">
+      <a href="<?= BASE ?>/dashboard.php">Dashboard</a>
+      <span class="separator">/</span>
+      <a href="#">Inventory</a>
+      <span class="separator">/</span>
+      <span class="current">Resin</span>
+    </nav>
+    <h1 class="page-title">Resin</h1>
     <p class="page-subtitle">Track raw material receipts and consumption</p>
   </div>
+  <div class="toolbar-right">
+    <button class="btn btn-secondary" onclick="toggleTypeManager()">
+      <svg class="icon icon-settings icon-16" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-settings"></use></svg>
+      Manage Resin Types
+    </button>
+  </div>
+</div>
+
+<div class="card mb-18" id="typeManagerPanel" style="display:none; background: var(--surface-2);">
+    <div class="card-header"><span class="card-title">Manage Resin Item Types</span></div>
+    <div style="padding:15px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+        <input type="text" id="newTypeName" class="form-control" style="width:200px" placeholder="e.g. PVC or HDPE_LITE">
+        <button type="button" class="btn btn-primary" onclick="addNewResinType()">
+          <svg class="icon icon-plus icon-14" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-plus"></use></svg>
+          Add Item Type
+        </button>
+        <span style="color:var(--text-3)">|</span>
+        <select id="removeTypeSelect" class="form-control" style="width:200px">
+            <option value="">-- Select Type to Remove --</option>
+            <?php foreach ($resinCols as $col => $label): ?>
+                <option value="<?= $col ?>"><?= $label ?></option>
+            <?php endforeach; ?>
+        </select>
+        <button type="button" class="btn btn-danger" onclick="removeResinType()">
+          <svg class="icon icon-trash icon-14" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-trash"></use></svg>
+          Remove Item Type
+        </button>
+    </div>
 </div>
 
 <div class="tabs-wrapper" data-tab-group="resin"><div class="tabs">
@@ -62,6 +109,7 @@ $BAG_KG = 25; /* 1 bag = 25 kg */
                 <select id="resinShift" class="form-control">
                     <option value="day">☀️ Day</option>
                     <option value="night">🌙 Night</option>
+                    <option value="day_night">🌓 Day & Night</option>
                 </select>
             </div>
             <div class="form-group">
@@ -85,7 +133,7 @@ $BAG_KG = 25; /* 1 bag = 25 kg */
         <!-- Resin qty inputs -->
         <div class="grid-3 mb-18" id="resinInputs">
             <?php foreach ($resinCols as $col => $label): ?>
-            <div class="form-group">
+            <div class="form-group resin-input-group" data-type-col="<?= $col ?>">
                 <label class="form-label"><?= $label ?> <span style="color:var(--text-3);font-size:10px">(Bags)</span></label>
                 <input type="number" id="resin_<?= $col ?>" class="form-control resin-qty-input"
                        data-col="<?= $col ?>" min="0" step="0.001" placeholder="0">
@@ -141,17 +189,15 @@ $BAG_KG = 25; /* 1 bag = 25 kg */
                 <th>Shift</th>
                 <th>Txn</th>
                 <th>Source</th>
-                <?php foreach ($resinCols as $label): ?>
-                    <th style="text-align:right;white-space:nowrap;min-width:60px"><?= $label ?></th>
+                <?php foreach ($resinCols as $col => $label): ?>
+                    <th class="dynamic-th" data-label-col="<?= $label ?>" style="text-align:right;white-space:nowrap;min-width:60px"><?= $label ?></th>
                 <?php endforeach; ?>
                 <th class="text-right">Bags</th>
                 <th class="text-right">KGs</th>
                 <th>Action</th>
             </tr></thead>
             <tbody id="resinTbody">
-                <tr><td colspan="<?= 8 + count($resinCols) ?>">
-                    <div class="empty-state"><p>Loading…</p></div>
-                </td></tr>
+                <tr><td colspan="<?= 8 + count($resinCols) ?>"><div class="empty-state"><p>Loading…</p></div></td></tr>
             </tbody>
         </table>
     </div>
@@ -181,10 +227,52 @@ include_layout_footer_assets();
 
 <script>
 // BASE is defined globally in app.js
-const BAG_KG   = <?= $BAG_KG ?>;
-const resinCols = <?= json_encode(array_keys($resinCols)) ?>;
-const resinLabels = <?= json_encode($resinCols) ?>;
+const BAG_KG    = <?= $BAG_KG ?>;
+let resinCols = <?= json_encode(array_keys($resinCols)) ?>;
+let resinLabels = <?= json_encode($resinCols) ?>;
 let rPage = 1, rSearch = '', rTxn = '';
+
+function toggleTypeManager() {
+    const p = document.getElementById('typeManagerPanel');
+    p.style.display = p.style.display === 'none' ? 'block' : 'none';
+}
+
+/* ── Dynamic Control Event Handlers ────────────────────── */
+async function addNewResinType() {
+    const rawVal = document.getElementById('newTypeName').value.trim();
+    if(!rawVal) return showToast('Type field cannot be empty', 'error');
+    
+    const response = await apiPost(`${BASE}/modules/resin/ajax_resin.php`, {
+        action: 'add_type',
+        name: rawVal
+    });
+    
+    if(response.success) {
+        showToast('Resin type added successfully! Reloading...', 'success');
+        location.reload();
+    } else {
+        showToast(response.error || 'Failed to add type', 'error');
+    }
+}
+
+async function removeResinType() {
+    const typeName = document.getElementById('removeTypeSelect').value;
+    if(!typeName) return showToast('Please select an item type to remove', 'error');
+    
+    confirmAction('Remove Type', `Are you sure you want to remove type "${resinLabels[typeName]}"?`, async () => {
+        const response = await apiPost(`${BASE}/modules/resin/ajax_resin.php`, {
+            action: 'remove_type',
+            name: typeName
+        });
+        
+        if(response.success) {
+            showToast('Resin type removed successfully! Reloading...', 'success');
+            location.reload();
+        } else {
+            showToast(response.error || 'Failed to remove type', 'error');
+        }
+    });
+}
 
 /* ── Live bag/kg totals ──────────────────────────────────── */
 function recalcResinTotals() {
@@ -195,8 +283,7 @@ function recalcResinTotals() {
     document.getElementById('resinTotalBags').textContent = formatNum(bags);
     document.getElementById('resinTotalKgs').textContent  = formatNum(bags * BAG_KG);
 }
-document.querySelectorAll('.resin-qty-input').forEach(i =>
-    i.addEventListener('input', recalcResinTotals));
+document.querySelectorAll('.resin-qty-input').forEach(i => i.addEventListener('input', recalcResinTotals));
 
 /* ── Tab switching ──────────────────────────────────────── */
 document.querySelectorAll('.tab-btn').forEach(btn => {

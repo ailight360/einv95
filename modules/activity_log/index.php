@@ -17,68 +17,79 @@ if (!is_module_enabled('activity_log')) {
     include_layout_footer_close();
     exit;
 }
+
 // Breadcrumb
 $GLOBALS['breadcrumb_group'] = 'System';
 $GLOBALS['breadcrumb_page']  = 'Audit Log';
 include_layout_header('Audit Log', 'activity_log');
 ?>
 
-<div class="page-header">
-  <div>
-    <h2 class="page-title">Audit Log</h2>
-    <p class="page-subtitle">All user activity and system events</p>
+<!-- ═══════════════════════════════════════════════════════════════
+     PAGE TOOLBAR
+═══════════════════════════════════════════════════════════════ -->
+<div class="page-toolbar">
+  <div class="breadcrumb-bar">
+    <nav class="breadcrumb">
+      <a href="<?= BASE ?>/dashboard.php" class="breadcrumb-link">Dashboard</a>
+      <span class="breadcrumb-sep">/</span>
+      <span class="breadcrumb-link">System</span>
+      <span class="breadcrumb-sep">/</span>
+      <span class="breadcrumb-current">Audit Log</span>
+    </nav>
+  </div>
+  <div class="page-actions">
+    <button type="button" id="btnExport" class="btn btn-primary btn-sm">
+      <svg class="icon icon-download icon-16" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-download"></use></svg>
+      Export CSV
+    </button>
+    <button type="button" id="btnPurge" class="btn btn-ghost btn-sm c-danger">
+      <svg class="icon icon-trash-2 icon-16" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-trash-2"></use></svg>
+      Delete Logs
+    </button>
   </div>
 </div>
-<div class="card">
-    <div class="card-header">
-        <span class="card-title">Audit Log</span>
-        <div style="display:flex;gap:8px;align-items:center">
-            <button type="button" id="btnExport" class="btn btn-ghost btn-sm">Export CSV</button>
-            <button type="button" id="btnPurge"  class="btn btn-ghost btn-sm c-danger">Delete Logs</button>
-        </div>
-    </div>
 
-    <!-- Filters -->
-    <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px;align-items:flex-end">
-        <div class="search-bar" style="max-width:260px;flex:1">
-            <svg class="icon icon-search" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-search"></use></svg>
-            <input type="text" id="searchInput" placeholder="Search detail,¦">
-        </div>
-        <select id="filterModule" class="form-control" style="width:140px">
-            <option value="">All Modules</option>
-        </select>
-        <select id="filterAction" class="form-control" style="width:140px">
-            <option value="">All Actions</option>
-        </select>
-        <select id="filterUser" class="form-control" style="width:150px">
-            <option value="">All Users</option>
-        </select>
-        <input type="date" id="filterFrom" class="form-control" style="width:140px" title="From date">
-        <input type="date" id="filterTo"   class="form-control" style="width:140px" title="To date">
-        <button type="button" id="btnClearFilters" class="btn btn-ghost">Clear</button>
-    </div>
-
-    <!-- Table -->
-    <div class="table-wrap">
-        <table class="data-table" id="logTable">
-            <thead>
-                <tr>
-                    <th>#</th>
-                    <th>Date &amp; Time</th>
-                    <th>User</th>
-                    <th>Module</th>
-                    <th>Action</th>
-                    <th>Detail</th>
-                    <th>IP</th>
-                </tr>
-            </thead>
-            <tbody id="logTbody">
-                <tr><td colspan="7"><div class="empty-state"><p>Loadingâ€¦</p></div></td></tr>
-            </tbody>
-        </table>
-    </div>
-    <div class="pagination" id="logPagination"></div>
+<div class="filter-strip">
+  <div class="search-bar" style="flex:1;max-width:320px">
+    <svg class="icon icon-search" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-search"></use></svg>
+    <input type="text" id="searchInput" placeholder="Search action / user…">
+  </div>
+  <select id="filterUser" class="form-control" style="width:150px">
+    <option value="">All Users</option>
+  </select>
+  <select id="filterModule" class="form-control" style="width:140px">
+    <option value="">All Modules</option>
+  </select>
+  <input type="date" id="filterFrom" class="form-control" style="width:140px" title="Date From">
+  <span class="hint" style="padding:0 4px">–</span>
+  <input type="date" id="filterTo" class="form-control" style="width:140px" title="Date To">
+  <a href="#" id="btnClearFilters" class="reset-link" style="display:none">Reset</a>
 </div>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     TABLE SHELL
+═══════════════════════════════════════════════════════════════ -->
+<div class="table-shell">
+  <div class="table-wrap">
+    <table class="data-table" id="logTable">
+      <thead>
+        <tr>
+          <th class="sortable-th" data-col="id">#<span class="sort-indicator"></span></th>
+          <th class="sortable-th" data-col="created_at">Timestamp<span class="sort-indicator"></span></th>
+          <th class="sortable-th" data-col="username">User<span class="sort-indicator"></span></th>
+          <th class="sortable-th" data-col="module">Module<span class="sort-indicator"></span></th>
+          <th class="sortable-th" data-col="action">Action<span class="sort-indicator"></span></th>
+          <th>IP</th>
+          <th>Details ▸</th>
+        </tr>
+      </thead>
+      <tbody id="logTbody">
+        <tr><td colspan="7"><div class="empty-state"><p>Loading…</p></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+<div class="pagination" id="logPagination"></div>
 
 <!-- Purge modal -->
 <div id="purgeModal" class="modal-backdrop" style="display:none">

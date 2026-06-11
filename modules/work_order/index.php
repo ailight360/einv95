@@ -27,46 +27,39 @@ $GLOBALS['breadcrumb_page']  = 'Work Orders';
 include_layout_header('Work Orders', 'work_order');
 ?>
 
-<div class="page-header">
-  <div>
-    <h2 class="page-title">Work Orders</h2>
-    <p class="page-subtitle">Track customer jobs, delivery progress &amp; linked stock outs</p>
+<div class="page-toolbar">
+  <nav class="breadcrumb">
+    <a href="<?= APP_BASE ?>/">Dashboard</a>
+    <span class="bc-sep">/</span><span class="bc-group">Stock Transactions</span>
+    <span class="bc-sep">/</span><span aria-current="page">Work Orders</span>
+  </nav>
+  <div class="page-actions">
+    <button class="btn btn-ghost btn-sm" id="btnExportCsv">Export CSV</button>
+    <button class="btn btn-primary btn-sm" id="btnNewWO">+ New Work Order</button>
   </div>
-  <button class="btn btn-primary" id="btnNewWO">+ New Work Order</button>
 </div>
 
-<!-- Status filter tabs -->
-<div style="display:flex;gap:4px;margin-bottom:14px;flex-wrap:wrap">
-  <?php foreach([
-    ''           => 'All',
-    'pending'    => 'Pending',
-    'in_progress'=> 'In Progress',
-    'ready'      => 'Ready',
-    'delivered'  => 'Delivered',
-    'cancelled'  => 'Cancelled',
-  ] as $val => $label): ?>
-    <button class="btn btn-ghost wo-tab<?= $val==='' ? ' wo-tab-active' : '' ?>"
-            data-status="<?= $val ?>" style="font-size:12px;padding:5px 12px"><?= $label ?></button>
-  <?php endforeach; ?>
+<div class="filter-strip" id="filterStrip">
+  <input type="text" class="form-control" id="woSearch" placeholder="WO no / party…" style="flex:1;min-width:140px">
+  <select class="form-control" id="filterStatus" style="min-width:130px">
+    <option value="">All Status</option>
+    <option value="pending">Pending</option>
+    <option value="in_progress">In Progress</option>
+    <option value="ready">Ready</option>
+    <option value="delivered">Delivered</option>
+    <option value="cancelled">Cancelled</option>
+  </select>
+  <input type="date" class="form-control" id="fFrom" style="width:130px">
+  <span style="color:var(--text-3);align-self:center">–</span>
+  <input type="date" class="form-control" id="fTo" style="width:130px">
+  <a href="#" class="btn-link text-sm" id="fReset" style="display:none;align-self:center;white-space:nowrap">Reset</a>
 </div>
 
-<!-- Filters -->
-<div class="card mb-14">
-  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
-    <div class="form-group" style="margin:0;flex:1;min-width:160px">
-      <label class="form-label">Search</label>
-      <input type="text" id="woSearch" class="form-control" placeholder="WO no, title, party…">
-    </div>
-    <div class="form-group" style="margin:0;min-width:180px">
-      <label class="form-label">Party</label>
-      <select id="woFilterCompany" class="form-control">
-        <option value="">All Parties</option>
-        <?php foreach($companies as $co): ?>
-          <option value="<?= $co['id'] ?>"><?= htmlspecialchars($co['name']) ?></option>
-        <?php endforeach; ?>
-      </select>
-    </div>
-  </div>
+<!-- Bulk action bar -->
+<div class="bulk-bar" id="bulkBar" style="display:none">
+  <span class="bulk-count" id="bulkCount">0 rows selected</span>
+  <button class="btn btn-sm btn-ghost" onclick="bulkExportCsv()">Export CSV</button>
+  <button class="btn btn-sm btn-ghost" onclick="_woBulk && _woBulk.clear()">Deselect</button>
 </div>
 
 <!-- Table -->
@@ -75,14 +68,15 @@ include_layout_header('Work Orders', 'work_order');
     <table class="data-table">
       <thead>
         <tr>
-          <th>WO No</th>
-          <th>Customer</th>
-          <th>Title</th>
-          <th>Order Date</th>
-          <th>Due Date</th>
-          <th>Priority</th>
-          <th>Progress</th>
+          <th style="width:36px"><input type="checkbox" id="selectAll"></th>
+          <th class="sortable" data-col="wo.id"># <span class="sort-icon"></span></th>
+          <th class="sortable" data-col="wo.wo_no">WO No <span class="sort-icon"></span></th>
+          <th class="sortable" data-col="wo.order_date">Date <span class="sort-icon"></span></th>
+          <th class="sortable" data-col="c.name">Party <span class="sort-icon"></span></th>
+          <th>Description</th>
+          <th class="sortable text-right" data-col="total_qty">Qty <span class="sort-icon"></span></th>
           <th>Status</th>
+          <th>Delivery</th>
           <th>Actions</th>
         </tr>
       </thead>

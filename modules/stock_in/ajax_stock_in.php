@@ -109,51 +109,118 @@ try {
 
     // ── List (Manager) ───────────────────────────────────────
     case 'list':
-      $page    = max(1, (int)($_GET['page'] ?? 1));
-      $perPage = 20;
-      $search  = trim($_GET['search'] ?? '');
-      $offset  = ($page - 1) * $perPage;
+      $page       = max(1, (int)($_GET['page'] ?? 1));
+      $perPage    = 20;
+      $search     = trim($_GET['search'] ?? '');
+      $supplierId = isset($_GET['supplier_id']) && $_GET['supplier_id'] !== '' ? (int)$_GET['supplier_id'] : null;
+      $from       = trim($_GET['from'] ?? '');
+      $to         = trim($_GET['to'] ?? '');
+      $sortCol    = $_GET['sort_col'] ?? '';
+      $sortDir    = in_array(strtoupper($_GET['sort_dir'] ?? ''), ['ASC','DESC']) ? strtoupper($_GET['sort_dir']) : 'DESC';
+      $offset     = ($page - 1) * $perPage;
+
+      // Whitelist sortable columns
+      $allowedSorts = ['si.id' => 'si.id', 'si.grn_no' => 'si.grn_no', 'si.date' => 'si.date', 
+                       'c.name' => 'c.name', 'total_qty' => 'total_qty', 'total_value' => 'total_value'];
+      $orderBy = isset($allowedSorts[$sortCol]) ? $allowedSorts[$sortCol] . ' ' . $sortDir : 'si.id DESC';
 
       $where  = '1=1';
       $params = [];
       if ($search) {
-        $where    .= ' AND (s.date LIKE ? OR d.value LIKE ? OR s.id=?)';
-        $like      = "%$search%";
-        $params    = [$like, $like, is_numeric($search) ? (int)$search : 0];
+        $where .= ' AND (s.date LIKE ? OR c.name LIKE ? OR s.id=?)';
+        $like   = "%$search%";
+        $params = [$like, $like, is_numeric($search) ? (int)$search : 0];
+      }
+      if ($supplierId) {
+        $where  .= ' AND s.supplier_id = ?';
+        $params[] = $supplierId;
+      }
+      if ($from) {
+        $where  .= ' AND s.date >= ?';
+        $params[] = $from;
+      }
+      if ($to) {
+        $where  .= ' AND s.date <= ?';
+        $params[] = $to;
       }
 
-      $total = db()->prepare("SELECT COUNT(*) FROM stock_in s JOIN dropdown_values d ON s.mfg_id=d.id WHERE $where");
+      $total = db()->prepare("SELECT COUNT(*) FROM stock_in s LEFT JOIN companies c ON s.supplier_id=c.id WHERE $where");
       $total->execute($params);
       $total = (int)$total->fetchColumn();
 
       $stmt = db()->prepare("
-        SELECT s.id, s.date, s.shift, d.value AS mfg
-        FROM stock_in s JOIN dropdown_values d ON s.mfg_id=d.id
-        WHERE $where ORDER BY s.id DESC LIMIT " . (int)$perPage . " OFFSET " . (int)$offset);
+        SELECT s.id, s.grn_no, s.date, s.shift, s.supplier_id, c.name AS supplier,
+               (SELECT COUNT(*) FROM stock_in_items WHERE stock_in_id=s.id) AS items_count,
+               COALESCE((SELECT SUM(qty) FROM stock_in_items WHERE stock_in_id=s.id AND qty>0),0) AS total_qty,
+               COALESCE((SELECT SUM(qty*cost_price) FROM stock_in_items WHERE stock_in_id=s.id),0) AS total_value
+        FROM stock_in s LEFT JOIN companies c ON s.supplier_id=c.id
+        WHERE $where ORDER BY $orderBy LIMIT " . (int)$perPage . " OFFSET " . (int)$offset);
       $stmt->execute($params);
       $rows = $stmt->fetchAll();
 
-      // Aggregate totals per header — single query instead of N+1
-      if ($rows) {
-        $ids = implode(',', array_map('intval', array_column($rows, 'id')));
-        $aggStmt = db()->query("
-          SELECT i.stock_in_id, qu.value AS qty_uom, SUM(i.qty) AS total_qty
-          FROM stock_in_items i
-          LEFT JOIN dropdown_values qu ON i.qty_uom_id = qu.id
-          WHERE i.stock_in_id IN ($ids) AND i.qty > 0 AND qu.value IS NOT NULL
-          GROUP BY i.stock_in_id, qu.value");
-        $aggMap = [];
-        foreach ($aggStmt->fetchAll() as $a) {
-          $aggMap[$a['stock_in_id']][$a['qty_uom']] = ($aggMap[$a['stock_in_id']][$a['qty_uom']] ?? 0) + (float)$a['total_qty'];
-        }
-        foreach ($rows as &$row) {
-          $row['total_qty'] = $aggMap[$row['id']] ?? [];
-        }
-        unset($row);
-      }
-
       json_response(['success'=>true,'rows'=>$rows,'total'=>$total,'page'=>$page,'per_page'=>$perPage]);
       break;
+
+    // ── Export CSV ───────────────────────────────────────────
+    case 'export_csv':
+      require_perm('view');
+      $search     = trim($_GET['search'] ?? '');
+      $supplierId = isset($_GET['supplier_id']) && $_GET['supplier_id'] !== '' ? (int)$_GET['supplier_id'] : null;
+      $from       = trim($_GET['from'] ?? '');
+      $to         = trim($_GET['to'] ?? '');
+      $sortCol    = $_GET['sort_col'] ?? '';
+      $sortDir    = in_array(strtoupper($_GET['sort_dir'] ?? ''), ['ASC','DESC']) ? strtoupper($_GET['sort_dir']) : 'DESC';
+
+      $allowedSorts = ['si.id' => 'si.id', 'si.grn_no' => 'si.grn_no', 'si.date' => 'si.date', 
+                       'c.name' => 'c.name', 'total_qty' => 'total_qty', 'total_value' => 'total_value'];
+      $orderBy = isset($allowedSorts[$sortCol]) ? $allowedSorts[$sortCol] . ' ' . $sortDir : 'si.id DESC';
+
+      $where  = '1=1';
+      $params = [];
+      if ($search) {
+        $where .= ' AND (s.date LIKE ? OR c.name LIKE ? OR s.id=?)';
+        $like   = "%$search%";
+        $params = [$like, $like, is_numeric($search) ? (int)$search : 0];
+      }
+      if ($supplierId) {
+        $where  .= ' AND s.supplier_id = ?';
+        $params[] = $supplierId;
+      }
+      if ($from) {
+        $where  .= ' AND s.date >= ?';
+        $params[] = $from;
+      }
+      if ($to) {
+        $where  .= ' AND s.date <= ?';
+        $params[] = $to;
+      }
+
+      $stmt = db()->prepare("
+        SELECT s.id, s.grn_no, s.date, c.name AS supplier,
+               (SELECT COUNT(*) FROM stock_in_items WHERE stock_in_id=s.id) AS items_count,
+               COALESCE((SELECT SUM(qty) FROM stock_in_items WHERE stock_in_id=s.id AND qty>0),0) AS total_qty,
+               COALESCE((SELECT SUM(qty*cost_price) FROM stock_in_items WHERE stock_in_id=s.id),0) AS total_value
+        FROM stock_in s LEFT JOIN companies c ON s.supplier_id=c.id
+        WHERE $where ORDER BY $orderBy");
+      $stmt->execute($params);
+      $rows = $stmt->fetchAll();
+
+      header('Content-Type: text/csv; charset=utf-8');
+      header('Content-Disposition: attachment; filename="goods_received_' . date('Y-m-d') . '.csv"');
+      $out = fopen('php://output', 'w');
+      fputcsv($out, ['GRN No', 'Date', 'Supplier', 'Items Count', 'Total Qty', 'Total Value']);
+      foreach ($rows as $r) {
+        fputcsv($out, [
+          $r['grn_no'] ?? 'GRN-'.$r['id'],
+          $r['date'],
+          $r['supplier'] ?? '',
+          (int)$r['items_count'],
+          (float)$r['total_qty'],
+          (float)$r['total_value']
+        ]);
+      }
+      fclose($out);
+      exit;
 
     // ── View single ──────────────────────────────────────────
     case 'view':

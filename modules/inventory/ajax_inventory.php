@@ -1,211 +1,170 @@
 <?php
+ob_start();
 require_once '../../includes/config.php';
-require_once '../../includes/auth.php';
-
+ob_clean();
 header('Content-Type: application/json');
 
-$action = $_GET['action'] ?? '';
+if (empty($_SESSION['user_id'])) {
+    http_response_code(401);
+    echo json_encode(['success' => false, 'error' => 'Unauthenticated']);
+    exit;
+}
 
-// ── Module guard ──────────────────────────────────────────────
+require_once '../../includes/auth.php';
+
+// Module guard
 if (!is_module_enabled('inventory')) {
     json_response(['success' => false, 'error' => 'Module disabled.'], 403);
 }
 
+$action = $_POST['action'] ?? $_GET['action'] ?? '';
 
-
-/* ── Product Ledger ──────────────────────────────────────── */
-if ($action === 'ledger') {
-    $pid      = (int)($_GET['product_id'] ?? 0);
-    $dateFrom = isset($_GET['date_from']) ? sanitize($_GET['date_from']) : '';
-    $dateTo   = isset($_GET['date_to'])   ? sanitize($_GET['date_to'])   : '';
-    $party    = isset($_GET['party'])     ? sanitize($_GET['party'])     : '';
-
-    if (!$pid) { echo json_encode(['success'=>false,'error'=>'No product ID']); exit; }
-
-    /* Verify product exists */
-    $pStmt = db()->prepare("SELECT value FROM dropdown_values WHERE id=? AND type='product'");
-    $pStmt->execute([$pid]);
-    $prod = $pStmt->fetch();
-    if (!$prod) { echo json_encode(['success'=>false,'error'=>'Product not found']); exit; }
-
-    $rows = [];
-
-    /* ── 1. Stock IN — single product rows ─────────────── */
-    $sql = "SELECT  si.id        AS ref_id,
-                si.date,
-                si.created_at,
-                si.shift,
-                d.value      AS party,
-                sii.qty,
-                'in'         AS txn_type,
-                'GRN'        AS ref_prefix,
-                NULL         AS invoice,
-                NULL         AS group_name
-        FROM    stock_in_items sii
-        JOIN    stock_in si ON sii.stock_in_id = si.id
-        LEFT JOIN dropdown_values d ON si.mfg_id = d.id
-        WHERE   sii.row_type = 'single'
-          AND   sii.product_id = ?";
-    $p = [$pid];
-    if ($dateFrom) { $sql .= ' AND si.date >= ?'; $p[] = $dateFrom; }
-    if ($dateTo)   { $sql .= ' AND si.date <= ?'; $p[] = $dateTo;   }
-    $st = db()->prepare($sql); $st->execute($p);
-    foreach ($st->fetchAll() as $r) { $rows[] = $r; }
-
-    /* ── 2. Stock IN — group rows (product is p1 or p2) ── */
-    $sql = "SELECT  si.id        AS ref_id,
-                si.date,
-                si.created_at,
-                si.shift,
-                d.value      AS party,
-                sii.qty,
-                'in'         AS txn_type,
-                'GRN'        AS ref_prefix,
-                NULL         AS invoice,
-                gp.name      AS group_name
-        FROM    stock_in_items sii
-        JOIN    stock_in si        ON sii.stock_in_id = si.id
-        JOIN    group_products gp  ON sii.group_id    = gp.id
-        LEFT JOIN dropdown_values d ON si.mfg_id = d.id
-        WHERE   sii.row_type = 'group'
-          AND   (gp.product1_id = ? OR gp.product2_id = ?)";
-    $p = [$pid, $pid];
-    if ($dateFrom) { $sql .= ' AND si.date >= ?'; $p[] = $dateFrom; }
-    if ($dateTo)   { $sql .= ' AND si.date <= ?'; $p[] = $dateTo;   }
-    $st = db()->prepare($sql); $st->execute($p);
-    foreach ($st->fetchAll() as $r) { $rows[] = $r; }
-
-    /* ── 3. Stock OUT — single product rows ─────────────── */
-    $sql = "SELECT  so.id        AS ref_id,
-                so.date,
-                so.created_at,
-                NULL         AS shift,
-                c.name       AS party,
-                soi.qty,
-                'out'        AS txn_type,
-                'DC'         AS ref_prefix,
-                so.invoice,
-                NULL         AS group_name
-        FROM    stock_out_items soi
-        JOIN    stock_out so    ON soi.stock_out_id = so.id
-        LEFT JOIN companies c  ON so.company_id     = c.id
-        WHERE   soi.row_type = 'single'
-          AND   soi.product_id = ?";
-    $p = [$pid];
-    if ($dateFrom) { $sql .= ' AND so.date >= ?'; $p[] = $dateFrom; }
-    if ($dateTo)   { $sql .= ' AND so.date <= ?'; $p[] = $dateTo;   }
-    $st = db()->prepare($sql); $st->execute($p);
-    foreach ($st->fetchAll() as $r) { $rows[] = $r; }
-
-    /* ── 4. Stock OUT — group rows (product is p1 or p2) ── */
-    $sql = "SELECT  so.id        AS ref_id,
-                so.date,
-                so.created_at,
-                NULL         AS shift,
-                c.name       AS party,
-                soi.qty,
-                'out'        AS txn_type,
-                'DC'         AS ref_prefix,
-                so.invoice,
-                gp.name      AS group_name
-        FROM    stock_out_items soi
-        JOIN    stock_out so        ON soi.stock_out_id = so.id
-        JOIN    group_products gp   ON soi.group_id     = gp.id
-        LEFT JOIN companies c       ON so.company_id    = c.id
-        WHERE   soi.row_type = 'group'
-          AND   (gp.product1_id = ? OR gp.product2_id = ?)";
-    $p = [$pid, $pid];
-    if ($dateFrom) { $sql .= ' AND so.date >= ?'; $p[] = $dateFrom; }
-    if ($dateTo)   { $sql .= ' AND so.date <= ?'; $p[] = $dateTo;   }
-    $st = db()->prepare($sql); $st->execute($p);
-    foreach ($st->fetchAll() as $r) { $rows[] = $r; }
-
-    /* ── Sort: date → created_at → ref_id ───────────────── */
-    usort($rows, function ($a, $b) {
-        $d = strcmp($a['date'], $b['date']);
-        if ($d !== 0) return $d;
-        $c = strcmp($a['created_at'], $b['created_at']);
-        if ($c !== 0) return $c;
-        return (int)$a['ref_id'] - (int)$b['ref_id'];
-    });
-
-    /* ── Running balance + formatting (BEFORE party filter) ─
-       Balance must be computed over all date-filtered rows first
-       so each row reflects the true stock level at that moment. */
-    $balance = 0.0;
-    $out = [];
-    foreach ($rows as $i => $r) {
-        $qty = (float)$r['qty'];
-        if ($r['txn_type'] === 'in') {
-            $balance += $qty;
-            $qty_in  = format_qty($qty);
-            $qty_out = '';
-        } else {
-            $balance -= $qty;
-            $qty_in  = '';
-            $qty_out = format_qty($qty);
+try {
+    switch ($action) {
+        case 'list': {
+            $page     = max(1, (int)($_GET['page'] ?? 1));
+            $perPage  = 20;
+            $search   = trim($_GET['search'] ?? '');
+            $group_id = (int)($_GET['group_id'] ?? 0);
+            $status   = trim($_GET['status'] ?? '');
+            $sort_col = trim($_GET['sort_col'] ?? 'item_name');
+            $sort_dir = strtoupper(trim($_GET['sort_dir'] ?? 'ASC'));
+            
+            // Whitelist sort columns
+            $validCols = ['item_code', 'item_name', 'group_name', 'unit', 'in_hand', 'reserved', 'available', 'value'];
+            if (!in_array($sort_col, $validCols)) $sort_col = 'item_name';
+            if (!in_array($sort_dir, ['ASC', 'DESC'])) $sort_dir = 'ASC';
+            
+            $offset = ($page - 1) * $perPage;
+            
+            $where = ['1=1'];
+            $params = [];
+            
+            if ($search) {
+                $where[] = '(i.item_code LIKE ? OR i.item_name LIKE ?)';
+                $params[] = "%$search%";
+                $params[] = "%$search%";
+            }
+            if ($group_id) {
+                $where[] = 'i.group_id = ?';
+                $params[] = $group_id;
+            }
+            if ($status) {
+                if ($status === 'in_stock') {
+                    $where[] = 'i.available > 0';
+                } elseif ($status === 'low_stock') {
+                    $where[] = 'i.available > 0 AND i.available <= 10';
+                } elseif ($status === 'out_of_stock') {
+                    $where[] = 'i.available <= 0';
+                }
+            }
+            
+            $w = implode(' AND ', $where);
+            
+            $cnt = db()->prepare("SELECT COUNT(*) FROM inventory_items i WHERE $w");
+            $cnt->execute($params);
+            $total = (int)$cnt->fetchColumn();
+            
+            $stmt = db()->prepare("
+                SELECT i.id, i.item_code, i.item_name, 
+                       COALESCE(g.name, '') AS group_name,
+                       i.unit, i.in_hand, i.reserved, i.available, i.value,
+                       CASE 
+                           WHEN i.available <= 0 THEN 'out_of_stock'
+                           WHEN i.available <= 10 THEN 'low_stock'
+                           ELSE 'in_stock'
+                       END AS status
+                FROM inventory_items i
+                LEFT JOIN group_products g ON i.group_id = g.id
+                WHERE $w
+                ORDER BY i.$sort_col $sort_dir
+                LIMIT " . (int)$perPage . " OFFSET " . (int)$offset
+            );
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll();
+            
+            json_response([
+                'success' => true,
+                'rows' => $rows,
+                'total' => $total,
+                'page' => $page,
+                'per_page' => $perPage
+            ]);
+            break;
         }
-
-        /* Build note: shift info for IN, invoice for OUT, group tag */
-        $note = '';
-        if ($r['group_name'])  $note .= 'Group: ' . $r['group_name'];
-        if ($r['shift'])       $note .= ($note ? ' · ' : '') . ucfirst($r['shift']) . ' shift';
-        if ($r['invoice'])     $note .= ($note ? ' · ' : '') . $r['invoice'];
-
-        $out[] = [
-            'sl'          => $i + 1,
-            'date'        => $r['date'],
-            'ref'         => $r['ref_prefix'] . ' #' . $r['ref_id'],
-            'ref_id'      => (int)$r['ref_id'],
-            'ref_prefix'  => $r['ref_prefix'],
-            'txn_type'    => $r['txn_type'],
-            'party'       => $r['party'] ?? '—',
-            'qty_in'      => $qty_in,
-            'qty_out'     => $qty_out,
-            'balance'     => format_qty($balance),
-            'balance_raw' => $balance,
-            'note'        => $note,
-        ];
+        
+        case 'export_csv': {
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="inventory_' . date('Y-m-d') . '.csv"');
+            
+            $search   = trim($_GET['search'] ?? '');
+            $group_id = (int)$_GET['group_id'] ?? 0;
+            $status   = trim($_GET['status'] ?? '');
+            $sort_col = trim($_GET['sort_col'] ?? 'item_name');
+            $sort_dir = strtoupper(trim($_GET['sort_dir'] ?? 'ASC'));
+            
+            $validCols = ['item_code', 'item_name', 'group_name', 'unit', 'in_hand', 'reserved', 'available', 'value'];
+            if (!in_array($sort_col, $validCols)) $sort_col = 'item_name';
+            if (!in_array($sort_dir, ['ASC', 'DESC'])) $sort_dir = 'ASC';
+            
+            $where = ['1=1'];
+            $params = [];
+            
+            if ($search) {
+                $where[] = '(i.item_code LIKE ? OR i.item_name LIKE ?)';
+                $params[] = "%$search%";
+                $params[] = "%$search%";
+            }
+            if ($group_id) {
+                $where[] = 'i.group_id = ?';
+                $params[] = $group_id;
+            }
+            if ($status) {
+                if ($status === 'in_stock') {
+                    $where[] = 'i.available > 0';
+                } elseif ($status === 'low_stock') {
+                    $where[] = 'i.available > 0 AND i.available <= 10';
+                } elseif ($status === 'out_of_stock') {
+                    $where[] = 'i.available <= 0';
+                }
+            }
+            
+            $w = implode(' AND ', $where);
+            
+            $stmt = db()->prepare("
+                SELECT i.item_code, i.item_name, 
+                       COALESCE(g.name, '') AS group_name,
+                       i.unit, i.in_hand, i.reserved, i.available, i.value
+                FROM inventory_items i
+                LEFT JOIN group_products g ON i.group_id = g.id
+                WHERE $w
+                ORDER BY i.$sort_col $sort_dir
+            ");
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll();
+            
+            $output = fopen('php://output', 'w');
+            fputcsv($output, ['Item Code', 'Item Name', 'Group', 'Unit', 'In Hand', 'Reserved', 'Available', 'Value']);
+            foreach ($rows as $row) {
+                fputcsv($output, [
+                    $row['item_code'],
+                    $row['item_name'],
+                    $row['group_name'],
+                    $row['unit'],
+                    $row['in_hand'],
+                    $row['reserved'],
+                    $row['available'],
+                    $row['value']
+                ]);
+            }
+            fclose($output);
+            exit;
+        }
+        
+        default:
+            json_response(['success' => false, 'error' => 'Unknown action'], 400);
     }
-
-    /* ── Apply party filter AFTER balance is built ────────
-       Exact match — consistent with the ledger.php page filter. */
-    if ($party) {
-        $out = array_values(array_filter($out, function($row) use ($party) {
-            return ($row['party'] ?? '') === $party;
-        }));
-        // Re-number sl after filtering
-        foreach ($out as $i => &$row) { $row['sl'] = $i + 1; }
-        unset($row);
-    }
-
-    /* ── Live/unfiltered stock (for the summary header) ── */
-    $liveStmt = db()->prepare("
-        SELECT
-            (SELECT COALESCE(SUM(i.qty),0) FROM stock_in_items i
-              WHERE i.row_type='single' AND i.product_id=:pid) +
-            (SELECT COALESCE(SUM(i.qty),0) FROM stock_in_items i
-              JOIN group_products g ON i.group_id=g.id
-              WHERE i.row_type='group' AND (g.product1_id=:pid2 OR g.product2_id=:pid3)) -
-            (SELECT COALESCE(SUM(o.qty),0) FROM stock_out_items o
-              WHERE o.row_type='single' AND o.product_id=:pid4) -
-            (SELECT COALESCE(SUM(o.qty),0) FROM stock_out_items o
-              JOIN group_products g ON o.group_id=g.id
-              WHERE o.row_type='group' AND (g.product1_id=:pid5 OR g.product2_id=:pid6))
-        AS live_bal
-    ");
-    $liveStmt->execute([':pid'=>$pid,':pid2'=>$pid,':pid3'=>$pid,':pid4'=>$pid,':pid5'=>$pid,':pid6'=>$pid]);
-    $liveBalance = (float)($liveStmt->fetchColumn() ?? 0);
-
-    echo json_encode([
-        'success'       => true,
-        'product'       => $prod['value'],
-        'current_stock' => format_qty($liveBalance),
-        'stock_raw'     => $liveBalance,
-        'filtered'      => ($dateFrom || $dateTo || $party) ? true : false,
-        'rows'          => $out,
-    ]);
-    exit;
+} catch (Throwable $e) {
+    error_log('ajax_inventory error: ' . $e->getMessage());
+    json_response(['success' => false, 'error' => 'Server error: ' . $e->getMessage()], 500);
 }
-
-echo json_encode(['success'=>false,'error'=>'Unknown action']);

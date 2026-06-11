@@ -43,10 +43,16 @@ try {
 
             $search  = trim($_GET['search']  ?? '');
             $module  = trim($_GET['module']  ?? '');
-            $action_ = trim($_GET['action_filter'] ?? '');
             $user    = trim($_GET['user']    ?? '');
             $from    = trim($_GET['from']    ?? '');
             $to      = trim($_GET['to']      ?? '');
+            $sortCol = trim($_GET['sort_col'] ?? 'id');
+            $sortDir = strtoupper(trim($_GET['sort_dir'] ?? 'DESC'));
+
+            // Whitelist sort columns
+            $allowedSorts = ['id', 'created_at', 'username', 'module', 'action'];
+            if (!in_array($sortCol, $allowedSorts)) $sortCol = 'id';
+            if (!in_array($sortDir, ['ASC', 'DESC'])) $sortDir = 'DESC';
 
             $where  = ['1=1'];
             $params = [];
@@ -57,7 +63,6 @@ try {
                 $params[] = $like; $params[] = $like; $params[] = $like;
             }
             if ($module)  { $where[] = 'al.module=?';   $params[] = $module; }
-            if ($action_) { $where[] = 'al.action=?';   $params[] = $action_; }
             if ($user)    { $where[] = 'al.username=?'; $params[] = $user; }
             if ($from)    { $where[] = 'DATE(al.created_at) >= ?'; $params[] = $from; }
             if ($to)      { $where[] = 'DATE(al.created_at) <= ?'; $params[] = $to; }
@@ -74,12 +79,56 @@ try {
                        al.ip_address, al.created_at
                 FROM activity_log al
                 WHERE $w
-                ORDER BY al.id DESC
+                ORDER BY al.$sortCol $sortDir
                 LIMIT $perPage OFFSET $offset");
             $stmt->execute($params);
             $rows = $stmt->fetchAll();
 
             json_response(['success'=>true,'rows'=>$rows,'total'=>$total,'page'=>$page,'per_page'=>$perPage]);
+            break;
+        }
+
+        /* ── Export CSV ───────────────────────────────────────── */
+        case 'export_csv': {
+            $search  = trim($_GET['search']  ?? '');
+            $module  = trim($_GET['module']  ?? '');
+            $user    = trim($_GET['user']    ?? '');
+            $from    = trim($_GET['from']    ?? '');
+            $to      = trim($_GET['to']      ?? '');
+            $sortCol = trim($_GET['sort_col'] ?? 'id');
+            $sortDir = strtoupper(trim($_GET['sort_dir'] ?? 'DESC'));
+
+            // Whitelist sort columns
+            $allowedSorts = ['id', 'created_at', 'username', 'module', 'action'];
+            if (!in_array($sortCol, $allowedSorts)) $sortCol = 'id';
+            if (!in_array($sortDir, ['ASC', 'DESC'])) $sortDir = 'DESC';
+
+            $where  = ['1=1'];
+            $params = [];
+
+            if ($search) {
+                $where[]  = '(al.detail LIKE ? OR al.username LIKE ? OR al.full_name LIKE ?)';
+                $like      = "%$search%";
+                $params[] = $like; $params[] = $like; $params[] = $like;
+            }
+            if ($module)  { $where[] = 'al.module=?';   $params[] = $module; }
+            if ($user)    { $where[] = 'al.username=?'; $params[] = $user; }
+            if ($from)    { $where[] = 'DATE(al.created_at) >= ?'; $params[] = $from; }
+            if ($to)      { $where[] = 'DATE(al.created_at) <= ?'; $params[] = $to; }
+
+            $w = implode(' AND ', $where);
+
+            $stmt = db()->prepare("
+                SELECT al.id, al.user_id, al.username, al.full_name,
+                       al.module, al.action, al.detail, al.record_id,
+                       al.ip_address, al.created_at
+                FROM activity_log al
+                WHERE $w
+                ORDER BY al.$sortCol $sortDir");
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll();
+
+            json_response(['success'=>true,'rows'=>$rows]);
             break;
         }
 
