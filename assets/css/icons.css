@@ -1,0 +1,52 @@
+/* ============================================================
+   SVG Icon System
+   Generated from inline SVGs — do not edit manually.
+   Usage: <svg class="icon icon-{name} icon-{size}">
+            <use href="../../assets/icons/icons.svg#icon-{name}"></use>
+          </svg>
+   ============================================================ */
+
+/* Base icon styles */
+.icon {
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: middle;
+  flex-shrink: 0;
+  pointer-events: none;
+  display: inline-block;
+  width:16px;
+}
+
+/* Size variants — .icon.icon-NN specificity (0,2,0) beats all button
+   context rules (.btn svg / .btn-icon-xs svg are 0,1,1) so explicit
+   size classes actually override when applied; icons without a size
+   class still fall back to the context rule. */
+.icon.icon-11 { width: 11px; height: 11px; }
+.icon.icon-12 { width: 12px; height: 12px; }
+.icon.icon-13 { width: 13px; height: 13px; }
+.icon.icon-14 { width: 14px; height: 14px; }
+.icon.icon-15 { width: 15px; height: 15px; }
+.icon.icon-16 { width: 16px; height: 16px; }
+.icon.icon-18 { width: 18px; height: 18px; }
+.icon.icon-20 { width: 20px; height: 20px; }
+.icon.icon-48 { width: 48px; height: 48px; }
+
+/* Stroke-width overrides */
+.icon-sw-15 { stroke-width: 1.5; }
+.icon-sw-16 { stroke-width: 1.6; }
+.icon-sw-175 { stroke-width: 1.75; }
+.icon-sw-18 { stroke-width: 1.8; }
+.icon-sw-25 { stroke-width: 2.5; }
+
+/* Color overrides */
+.icon-success { stroke: var(--success); }
+.icon-danger  { stroke: var(--danger);  }
+
+/* Special layout helpers */
+.icon-mr3 { margin-right: 3px; }
+.icon-mr4 { margin-right: 4px; }
+.icon-mr5 { margin-right: 5px; }
+.icon-va-2 { vertical-align: -2px; }

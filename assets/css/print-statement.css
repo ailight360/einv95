@@ -1,0 +1,47 @@
+/* ── Statement: landscape page override ──────────────────── */
+@page { size: A4 landscape; margin: 10mm 12mm 12mm; }
+
+tbody td { padding: 3.5pt 4pt; vertical-align: middle; }
+
+/* ── Row types ────────────────────────────────────────────── */
+.inv-row td          { background: #fff; }
+.inv-row.last-item td { border-bottom: 1.5pt solid var(--rule); }
+.pmt-row td          { background: #f0fdf4; }
+
+/* ── Column widths ────────────────────────────────────────── */
+.c-sn   { width: 14pt;  text-align: center; }
+.c-date { width: 20mm; }
+.c-type { width: 14mm; }
+.c-bill { width: 26mm; }
+.c-so   { width: 24mm; }
+.c-desc { width: 100%; min-width: 28mm; }
+.c-qty  { width: 22mm;  text-align: right; }
+.c-rate { width: 26mm;  text-align: right; }
+.c-amt  { width: 28mm;  text-align: right; }
+.c-dr   { width: 26mm;  text-align: right; }
+.c-cr   { width: 26mm;  text-align: right; }
+.c-bal  { width: 28mm;  text-align: right; }
+
+.landscape .c-date { min-width: 17mm; }
+.landscape .c-bill { min-width: 22mm; }
+.landscape .c-qty  { min-width: 22mm; }
+
+.mono { font-family: 'IBM Plex Mono', monospace; }
+.sm   { font-size: 7pt; }
+.mid  { color: var(--ink-mid); }
+
+/* ── Grand total box ──────────────────────────────────────── */
+.gtotal-wrap { display: flex; justify-content: flex-end; margin: 5mm 0 4mm; }
+.gtotal-box  { width: 80mm; border: 1pt solid var(--rule); border-radius: 3pt; overflow: hidden; }
+.gt-row {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 4pt 8pt; border-bottom: .5pt solid var(--rule-lt); font-size: 8.5pt;
+}
+.gt-row:last-child { border-bottom: none; }
+.gt-lbl { color: var(--ink-mid); }
+.gt-val { font-family: 'IBM Plex Mono', monospace; font-weight: 500; }
+.gt-paid .gt-lbl, .gt-paid .gt-val { color: var(--green); font-weight: 600; }
+.gt-due  { background: var(--red-bg); }
+.gt-due  .gt-lbl, .gt-due .gt-val  { color: var(--red); font-weight: 700; font-size: 10pt; }
+.gt-nil  { background: var(--green-bg); }
+.gt-nil  .gt-lbl, .gt-nil .gt-val  { color: var(--green); font-weight: 700; font-size: 10pt; }

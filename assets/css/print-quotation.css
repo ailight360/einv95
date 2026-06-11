@@ -1,0 +1,12 @@
+/* ── Quotation totals block ───────────────────────────────── */
+.totals-block { display: flex; justify-content: flex-end; margin: 8px 0 12px; }
+.totals-table { border-collapse: collapse; min-width: 260px; font-size: 11px; }
+.totals-table td { padding: 3px 6px; }
+.totals-table td.num { text-align: right; padding-left: 24px; }
+.totals-table tr.grand-total td { border-top: 1.5px solid #222; padding-top: 5px; font-size: 12px; }
+
+/* ── Quotation status stamp colours ──────────────────────── */
+.stamp.accepted { color: #1a7f37; }
+.stamp.rejected { color: #cf222e; }
+.stamp.expired  { color: #9a6700; }
+.stamp.draft    { color: #8c959f; }

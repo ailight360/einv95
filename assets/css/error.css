@@ -1,0 +1,7 @@
+/* Error page styles */
+body { display:flex; align-items:center; justify-content:center; min-height:100vh; background:var(--bg); }
+  .err-card { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-lg);
+              box-shadow:var(--shadow-lg); padding:48px 40px; max-width:420px; text-align:center; }
+  .err-icon { font-size:48px; margin-bottom:16px; }
+  .err-card h1 { font-size:1.4rem; font-weight:700; color:var(--danger); margin:0 0 8px; }
+  .err-card p  { color:var(--text-2); margin:0 0 24px; font-size:.9rem; }

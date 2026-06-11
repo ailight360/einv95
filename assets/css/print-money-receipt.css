@@ -1,0 +1,55 @@
+/* ── Money Receipt layout ─────────────────────────────────── */
+.mr-box {
+  border: 2pt solid var(--blue);
+  border-radius: 5pt;
+  padding: 6mm 8mm;
+  margin-bottom: 5mm;
+}
+
+.mr-received-from {
+  display: flex;
+  align-items: baseline;
+  gap: 4mm;
+  padding: 3mm 0;
+  border-bottom: .5pt solid var(--rule-lt);
+  margin-bottom: 3mm;
+  font-size: 9.5pt;
+}
+.mr-received-from .rf-lbl { color: var(--ink-mid); white-space: nowrap; font-size: 8pt; }
+.mr-received-from .rf-val { font-weight: 600; flex: 1; border-bottom: .5pt dashed var(--rule); padding-bottom: 1pt; }
+
+.mr-amount-row   { display: flex; align-items: center; gap: 4mm; margin-bottom: 3mm; }
+.mr-amount-box   { border: 1.5pt solid var(--blue); border-radius: 4pt; padding: 3mm 6mm; text-align: center; min-width: 55mm; }
+.mr-amount-lbl   { font-size: 6pt; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; color: var(--ink-light); }
+.mr-amount-val   { font-family: 'IBM Plex Mono', monospace; font-size: 18pt; font-weight: 700; color: var(--blue); line-height: 1.1; }
+.mr-amount-words { flex: 1; border: .5pt solid var(--rule); border-radius: 3pt; padding: 2.5mm 4mm; background: var(--bg); font-size: 8.5pt; font-style: italic; color: var(--ink-mid); line-height: 1.5; }
+.mr-amount-words strong { display: block; font-size: 6pt; font-style: normal; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; color: var(--ink-light); margin-bottom: 2px; }
+
+.mr-detail-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 3mm; margin-bottom: 3mm; }
+.mr-detail-chip { border: .5pt solid var(--rule); border-radius: 3pt; padding: 2mm 3mm; background: var(--bg); }
+.mr-detail-lbl  { font-size: 5.5pt; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; color: var(--ink-light); margin-bottom: 2px; }
+.mr-detail-val  { font-size: 9pt; font-weight: 600; }
+
+.mr-ref-row  { display: flex; gap: 4mm; margin-bottom: 2mm; }
+.mr-ref-item { display: flex; align-items: baseline; gap: 2mm; font-size: 8pt; }
+.mr-ref-lbl  { color: var(--ink-light); font-size: 7pt; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; white-space: nowrap; }
+.mr-ref-val  { font-family: 'IBM Plex Mono', monospace; color: var(--ink); }
+
+.mr-note {
+  margin-top: 2mm;
+  font-size: 7.5pt;
+  color: var(--ink-mid);
+  font-style: italic;
+  padding: 2mm 3mm;
+  border-left: 2pt solid var(--blue);
+  background: var(--bg);
+}
+
+/* ── Stamp ───────────────────────────────────────────────── */
+.mr-stamp {
+  position: absolute; top: 35mm; right: 5mm;
+  opacity: .06; transform: rotate(-20deg);
+  font-size: 36pt; font-weight: 900;
+  text-transform: uppercase; letter-spacing: 4px;
+  color: var(--blue); pointer-events: none; line-height: 1;
+}

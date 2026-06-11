@@ -1,0 +1,108 @@
+/* ============================================================
+   Page-specific styles — loaded by header.php alongside app.css
+   Phase 1.5: page-toolbar, breadcrumb, filter-strip rules at top.
+   Module-specific overrides follow below.
+   ============================================================ */
+
+/* ── Page Toolbar — sticky strip above content ──────────────── */
+.page-toolbar {
+  position: sticky; top: var(--topbar-h);
+  z-index: 10;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  padding: 8px var(--content-pad);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.breadcrumb {
+  display: flex; align-items: center; gap: 6px;
+  font-size: var(--text-xs); color: var(--text-3);
+  line-height: 1;
+}
+.breadcrumb a { color: var(--text-3); }
+.breadcrumb a:hover { color: var(--text-2); }
+.breadcrumb .sep::before { content: '/'; }
+
+.toolbar-row {
+  display: flex; align-items: center; gap: 8px;
+}
+.page-title {
+  font-size: 15px; font-weight: 600; color: var(--text-1);
+  margin: 0; flex: 1;
+}
+.page-actions {
+  display: flex; align-items: center; gap: 6px; margin-left: auto;
+}
+
+/* ── Filter strip — flat, no card ───────────────────────────── */
+.filter-strip {
+  display: flex; align-items: center; gap: 6px;
+  padding: 8px var(--content-pad);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.filter-strip .form-control { height: 30px; font-size: var(--text-sm); padding: 0 8px; }
+.filter-strip input[type=date] { width: 130px; }
+.filter-strip select { min-width: 120px; }
+.filter-strip .btn-link { font-size: var(--text-sm); color: var(--text-3); white-space: nowrap; }
+.filter-strip .btn-link:hover { color: var(--danger); }
+
+@media print {
+  .page-toolbar { display: none !important; }
+}
+
+
+/* ── users/profile.php ───────────────────────────────────────── */
+@media (max-width: 700px) {
+  #profileGrid { grid-template-columns: 1fr !important; }
+}
+
+/* ── billing/statement.php ───────────────────────────────────── */
+.inv-item-row td         { background: var(--surface-2); }
+.inv-item-row.last-item td { border-bottom: 2px solid var(--border); }
+.inv-total-row td        { background: var(--surface-3); font-weight: 600; }
+.pmt-row td              { background: var(--success-subtle) !important; }
+
+/* grand total box */
+.grand-total-box { display: flex; justify-content: flex-end; margin-top: 16px; }
+.gt-inner { width: 320px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.gt-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.gt-row:last-child { border-bottom: none; }
+.gt-lbl { color: var(--text-2); }
+.gt-val { font-family: monospace; font-weight: 600; }
+.gt-row.is-paid .gt-lbl, .gt-row.is-paid .gt-val { color: var(--success); }
+.gt-row.is-due  { background: var(--danger-subtle); }
+.gt-row.is-due  .gt-lbl, .gt-row.is-due  .gt-val  { color: var(--danger);  font-weight: 700; font-size: 15px; }
+.gt-row.is-nil  { background: var(--success-subtle); }
+.gt-row.is-nil  .gt-lbl, .gt-row.is-nil  .gt-val  { color: var(--success); font-weight: 700; font-size: 15px; }
+.gt-row.is-adv  { background: var(--accent-subtle); }
+.gt-row.is-adv  .gt-lbl, .gt-row.is-adv  .gt-val  { color: var(--accent);  font-weight: 700; font-size: 15px; }
+
+/* ── inventory/index.php print ───────────────────────────────── */
+@media print {
+    .sidebar, .topbar, .btn, .search-bar, label[for="hideZero"], .check-row { display: none !important; }
+    .main-wrap { margin: 0 !important; }
+    .page-content { padding: 0 !important; }
+    .card { box-shadow: none !important; border: none !important; }
+    .zero-row:not(.neg-row) { display: none !important; }
+}
+
+/* ── work_order/index.php ────────────────────────────────────── */
+.wo-tab-active { background: var(--accent) !important; color: #fff !important; border-color: var(--accent) !important; }
+.progress-bar-wrap { background: var(--border); border-radius: 99px; height: 6px; width: 80px; overflow: hidden; display: inline-block; vertical-align: middle; }
+.progress-bar-fill { height: 100%; border-radius: 99px; background: var(--accent); transition: width .3s; }
+
+/* ── settings — Module Manager cards ────────────────────────── */
+.module-card {
+  transition: border-color .2s, opacity .2s;
+}
+.module-card:hover {
+  border-color: var(--accent) !important;
+}
+.module-card--off {
+  opacity: .65;
+}
+.module-card--off:hover {
+  border-color: var(--border) !important;
+  opacity: .8;
+}

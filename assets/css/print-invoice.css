@@ -1,0 +1,8 @@
+/* ── Invoice status stamp colours ────────────────────────── */
+.stamp.paid { color: #1a7f37; }
+.stamp.void { color: #cf222e; }
+
+/* ── Zero-balance due row ─────────────────────────────────── */
+.t-row.due-row.zero { background: var(--green-bg); }
+.t-row.due-row.zero .t-label,
+.t-row.due-row.zero .t-value { color: var(--green); }

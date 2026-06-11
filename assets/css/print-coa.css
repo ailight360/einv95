@@ -1,0 +1,50 @@
+/* ── COA info grid ────────────────────────────────────────── */
+.coa-info-grid {
+  display: grid;
+  grid-template-columns: 160px 1fr;
+  gap: 0;
+  border: 1pt solid var(--rule);
+  border-radius: 3pt;
+  overflow: hidden;
+  margin-bottom: 4mm;
+  font-size: 8.5pt;
+}
+.coa-info-row   { display: contents; }
+.coa-info-label {
+  background: var(--bg);
+  padding: 3pt 6pt;
+  font-weight: 600;
+  color: var(--ink-mid);
+  border-bottom: .5pt solid var(--rule-lt);
+  border-right: .5pt solid var(--rule-lt);
+}
+.coa-info-value { padding: 3pt 6pt; border-bottom: .5pt solid var(--rule-lt); font-weight: 500; }
+.coa-info-row:last-child .coa-info-label,
+.coa-info-row:last-child .coa-info-value { border-bottom: none; }
+
+/* ── Section title ────────────────────────────────────────── */
+.section-title {
+  font-size: 7.5pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .1em;
+  color: var(--ink-light);
+  margin-bottom: 2mm;
+  padding-bottom: 1mm;
+  border-bottom: .5pt solid var(--rule-lt);
+}
+
+/* ── COA parameters table ─────────────────────────────────── */
+.coa-table            { width: 100%; border-collapse: collapse; font-size: 8pt; margin-bottom: 4mm; }
+.coa-table thead tr   { background: var(--blue); color: #fff; }
+.coa-table thead th   { padding: 3pt 6pt; font-weight: 600; font-size: 6.5pt; text-transform: uppercase; letter-spacing: .08em; text-align: left; }
+.coa-table thead th.r { text-align: center; }
+.coa-table tbody td   { padding: 4pt 6pt; border-bottom: .5pt solid var(--rule-lt); vertical-align: top; line-height: 1.4; }
+.coa-table tbody tr:nth-child(even) td { background: var(--bg); }
+.coa-table tbody tr:last-child td      { border-bottom: none; }
+.coa-table .sl         { color: var(--ink-light); font-size: 7pt; text-align: center; width: 18px; }
+.coa-table .method-col { color: var(--ink-mid); font-size: 7.5pt; text-align: center; }
+
+/* ── Stamps ───────────────────────────────────────────────── */
+.stamp-approved { position: absolute; top: 35mm; right: 0; opacity: .06; transform: rotate(-22deg); font-size: 48pt; font-weight: 900; text-transform: uppercase; letter-spacing: 4px; color: var(--green); pointer-events: none; }
+.stamp-draft    { position: absolute; top: 35mm; right: 0; opacity: .06; transform: rotate(-22deg); font-size: 48pt; font-weight: 900; text-transform: uppercase; letter-spacing: 4px; color: var(--ink);  pointer-events: none; }

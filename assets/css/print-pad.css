@@ -1,0 +1,192 @@
+/* Print pad styles */
+/* ══════════════════════════════════════════════════════════════
+   LETTERHEAD HEADER & FOOTER  — rendered HTML (not images)
+   ══════════════════════════════════════════════════════════════ */
+
+/* CSS variables updated by JS on load & pad change */
+:root {
+    --pad-header-h:  0px;   /* pixel height of header band  */
+    --pad-footer-h:  0px;   /* pixel height of footer band  */
+}
+
+/* ── Fixed bands ─────────────────────────────────────────────── */
+#pad-header-band,
+#pad-footer-band {
+    display:         none;
+    position:        fixed;
+    left:  0;
+    right: 0;
+    width: 100%;
+    z-index:         9999;
+    pointer-events:  none;
+    background:      #fff;
+    overflow:        hidden;
+}
+#pad-header-band { top:    0; border-bottom: 2px solid #1d4ed8; }
+#pad-footer-band { bottom: 0; border-top:    1px solid #e5e7eb; }
+
+/* ── Header inner layout ─────────────────────────────────────── */
+.pad-header-inner {
+    display:         flex;
+    align-items:     center;
+    justify-content: space-between;
+    padding:         10px 28px 8px;
+    gap:             16px;
+}
+.pad-hdr-brand {
+    display:    flex;
+    align-items: center;
+    gap:         14px;
+}
+.pad-hdr-logo {
+    max-height:  52px;
+    max-width:   120px;
+    object-fit:  contain;
+    display:     block;
+}
+.pad-hdr-text {}
+.pad-hdr-name {
+    font-size:   17px;
+    font-weight: 700;
+    color:       #111;
+    line-height: 1.2;
+    font-family: 'Segoe UI', Arial, sans-serif;
+}
+.pad-hdr-tagline {
+    font-size:   10px;
+    color:       #6b7280;
+    margin-top:  2px;
+    font-style:  italic;
+    font-family: 'Segoe UI', Arial, sans-serif;
+}
+.pad-hdr-right {
+    text-align:  right;
+    font-size:   10px;
+    color:       #6b7280;
+    font-family: 'Segoe UI', Arial, sans-serif;
+    line-height: 1.7;
+}
+
+/* ── Footer inner layout ─────────────────────────────────────── */
+.pad-footer-inner {
+    display:         flex;
+    align-items:     center;
+    justify-content: center;
+    gap:             22px;
+    padding:         6px 28px;
+    flex-wrap:       wrap;
+    font-family:     'Segoe UI', Arial, sans-serif;
+}
+.pad-ftr-item {
+    display:     flex;
+    align-items: center;
+    gap:         5px;
+    font-size:   10px;
+    color:       #555;
+}
+.pad-ftr-icon {
+    font-size:   12px;
+    line-height: 1;
+}
+.pad-ftr-sep {
+    color:       #d1d5db;
+    font-size:   10px;
+}
+
+/* ── Body spacing — keeps content clear of fixed bands ──────── */
+body {
+    padding-top:    var(--pad-header-h) !important;
+    padding-bottom: var(--pad-footer-h) !important;
+}
+
+/* ── Print: show bands, hide modal ──────────────────────────── */
+@media print {
+    #pad-picker-modal { display: none !important; }
+    .no-print         { display: none !important; }
+    #pad-header-band  { display: block !important; }
+    #pad-footer-band  { display: block !important; }
+}
+
+/* ══════════════════════════════════════════════════════════════
+   PAD PICKER MODAL
+   ══════════════════════════════════════════════════════════════ */
+#pad-picker-modal {
+    position:        fixed;
+    inset:           0;
+    background:      rgba(0,0,0,.55);
+    display:         flex;
+    align-items:     center;
+    justify-content: center;
+    z-index:         99999;
+    font-family:     'Segoe UI', Arial, sans-serif;
+}
+#pad-picker-box {
+    background:    #fff;
+    border-radius: 12px;
+    padding:       28px 32px;
+    min-width:     340px;
+    max-width:     520px;
+    width:         90vw;
+    max-height:    80vh;
+    overflow-y:    auto;
+    box-shadow:    0 20px 60px rgba(0,0,0,.3);
+}
+#pad-picker-box h3   { font-size:16px; font-weight:700; margin-bottom:6px; color:#111; }
+#pad-picker-box p.sub{ font-size:12px; color:#888; margin-bottom:20px; }
+
+.pad-option,
+.pad-no-pad-option {
+    display:       flex;
+    align-items:   flex-start;
+    gap:           14px;
+    padding:       12px 14px;
+    border:        2px solid #e5e7eb;
+    border-radius: 8px;
+    margin-bottom: 10px;
+    cursor:        pointer;
+    transition:    border-color .15s, background .15s;
+}
+.pad-option:hover,
+.pad-no-pad-option:hover        { border-color:#2563eb; background:#eff6ff; }
+.pad-option.selected,
+.pad-no-pad-option.selected     { border-color:#2563eb; background:#eff6ff; }
+.pad-option input[type=radio],
+.pad-no-pad-option input[type=radio] { width:16px; height:16px; accent-color:#2563eb; flex-shrink:0; margin-top:2px; cursor:pointer; }
+
+/* Preview panel inside picker */
+.pad-option-preview {
+    flex:           1;
+}
+.pad-option-name   { font-size:14px; font-weight:600; color:#111; }
+.pad-option-hint   { font-size:11px; color:#888; margin-top:2px; }
+.pad-option-hdr-prev {
+    margin-top:     8px;
+    background:     #f8faff;
+    border:         1px solid #e5e7eb;
+    border-radius:  6px;
+    padding:        8px 12px;
+    font-size:      11px;
+}
+.pad-prev-co   { font-weight:700; color:#111; font-size:12px; }
+.pad-prev-tag  { color:#888; font-style:italic; margin-top:1px; }
+.pad-prev-ftr  { margin-top:6px; color:#555; border-top:1px solid #e5e7eb; padding-top:5px; }
+
+.pad-no-pad-option { border-style: dashed; }
+.pad-no-pad-option:hover  { border-color:#9ca3af; }
+.pad-no-pad-option.selected{ border-color:#6b7280; background:#f9fafb; }
+
+.pad-picker-actions { display:flex; gap:10px; margin-top:6px; }
+.btn-pad-print {
+    flex:1; padding:10px;
+    background:#2563eb; color:#fff;
+    border:none; border-radius:8px;
+    font-size:14px; font-weight:600; cursor:pointer;
+}
+.btn-pad-print:hover   { background:#1d4ed8; }
+.btn-pad-cancel {
+    padding:10px 18px;
+    background:#f3f4f6; color:#374151;
+    border:1px solid #d1d5db; border-radius:8px;
+    font-size:14px; cursor:pointer;
+}
+.btn-pad-cancel:hover  { background:#e5e7eb; }
