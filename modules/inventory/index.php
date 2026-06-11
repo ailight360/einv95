@@ -14,408 +14,277 @@ $GLOBALS['breadcrumb_group'] = 'Inventory';
 $GLOBALS['breadcrumb_page']  = 'Stock Overview';
 include_layout_header('Inventory', 'inventory');
 
-/* ── Net qty per product per uom = Stock In - Stock Out ── */
-$allProducts = db()->query(
-    "SELECT * FROM dropdown_values WHERE type='product' ORDER BY value"
-)->fetchAll();
-
-/* Stock In: single-product rows */
-$siQty = db()->query("
-    SELECT i.product_id,
-           COALESCE(qu.value,'') AS uom,
-           SUM(i.qty)  AS total_qty
-    FROM stock_in_items i
-    LEFT JOIN dropdown_values qu ON i.qty_uom_id = qu.id
-    WHERE i.row_type = 'single' AND i.product_id IS NOT NULL
-    GROUP BY i.product_id, i.qty_uom_id
-")->fetchAll();
-
-/* Stock In: group rows — expand to individual products */
-$siGroupQty = db()->query("
-    SELECT gp.product1_id, gp.product2_id,
-           COALESCE(qu.value,'') AS uom,
-           SUM(i.qty) AS total_qty
-    FROM stock_in_items i
-    JOIN group_products gp ON i.group_id = gp.id
-    LEFT JOIN dropdown_values qu  ON i.qty_uom_id   = qu.id
-    WHERE i.row_type = 'group' AND i.group_id IS NOT NULL
-    GROUP BY gp.product1_id, gp.product2_id, qu.value
-")->fetchAll();
-
-/* Stock Out: single-product rows */
-$soQty = db()->query("
-    SELECT i.product_id,
-           COALESCE(qu.value,'') AS uom,
-           SUM(i.qty)  AS total_qty
-    FROM stock_out_items i
-    LEFT JOIN dropdown_values qu ON i.qty_uom_id = qu.id
-    WHERE i.row_type = 'single' AND i.product_id IS NOT NULL
-    GROUP BY i.product_id, i.qty_uom_id
-")->fetchAll();
-
-/* Stock Out: group rows — expand to individual products */
-$soGroupQty = db()->query("
-    SELECT gp.product1_id, gp.product2_id,
-           COALESCE(qu.value,'') AS uom,
-           SUM(i.qty) AS total_qty
-    FROM stock_out_items i
-    JOIN group_products gp ON i.group_id = gp.id
-    LEFT JOIN dropdown_values qu  ON i.qty_uom_id    = qu.id
-    WHERE i.row_type = 'group' AND i.group_id IS NOT NULL
-    GROUP BY gp.product1_id, gp.product2_id, qu.value
-")->fetchAll();
-
-/* Build net maps [pid][uom] */
-$netQty = [];
-
-/* Single product rows - stock in */
-foreach ($siQty as $r) {
-    $pid = $r['product_id']; $uom = $r['uom'];
-    $netQty[$pid][$uom] = ($netQty[$pid][$uom] ?? 0) + (float)$r['total_qty'];
-}
-
-/* Group rows - stock in: each qty unit applies to both products in group */
-foreach ($siGroupQty as $r) {
-    $qty = (float)$r['total_qty']; $uom = $r['uom'];
-    // Product 1 gets the qty
-    $netQty[$r['product1_id']][$uom] = ($netQty[$r['product1_id']][$uom] ?? 0) + $qty;
-    // Product 2 gets the qty
-    $netQty[$r['product2_id']][$uom] = ($netQty[$r['product2_id']][$uom] ?? 0) + $qty;
-}
-
-/* Single product rows - stock out */
-foreach ($soQty as $r) {
-    $pid = $r['product_id']; $uom = $r['uom'];
-    $netQty[$pid][$uom] = ($netQty[$pid][$uom] ?? 0) - (float)$r['total_qty'];
-}
-
-/* Group rows - stock out: deduct from both products */
-foreach ($soGroupQty as $r) {
-    $qty = (float)$r['total_qty']; $uom = $r['uom'];
-    $netQty[$r['product1_id']][$uom] = ($netQty[$r['product1_id']][$uom] ?? 0) - $qty;
-    $netQty[$r['product2_id']][$uom] = ($netQty[$r['product2_id']][$uom] ?? 0) - $qty;
-}
-
-/* Group availability */
-$groups = db()->query("
-    SELECT g.*, p1.value AS p1_name, p1.id AS p1_id, p2.value AS p2_name, p2.id AS p2_id
-    FROM group_products g
-    JOIN dropdown_values p1 ON g.product1_id = p1.id
-    JOIN dropdown_values p2 ON g.product2_id = p2.id
-    ORDER BY g.name
-")->fetchAll();
-
-$groupAvailability = [];
-foreach ($groups as $g) {
-    $p1Qty = array_sum($netQty[$g['p1_id']] ?? []);
-    $p2Qty = array_sum($netQty[$g['p2_id']] ?? []);
-    $groupAvailability[$g['id']] = [
-        'group'  => $g,
-        'p1_qty' => max(0, $p1Qty),
-        'p2_qty' => max(0, $p2Qty),
-        'avail'  => max(0, (int)min($p1Qty, $p2Qty)),
-    ];
-}
-
-// fmtQty() previously wrapped format_qty() with a zero-check.
-// Inlined below as a single-line alias; callers keep the same name.
-function fmtQty($n): string {
-    $v = (float)$n;
-    return $v == 0 ? '0' : format_qty($v);  // delegate to shared format_qty() in config.php
-}
-
-/* ── Build flat rows (NO rowspan — needed for JS hide/filter) ── */
-/* Each product gets ONE summary row showing all UoMs concatenated */
-$invRows = [];
-foreach ($allProducts as $prod) {
-    $pid        = $prod['id'];
-    $qtyMap     = $netQty[$pid] ?? [];
-    $totalQty   = array_sum($qtyMap);
-
-    /* Build display strings for Qty */
-    $qtyParts = [];
-    foreach ($qtyMap as $uom => $val) {
-        if ($val != 0) $qtyParts[] = ['val' => $val, 'uom' => $uom];
-    }
-
-    $invRows[] = [
-        'id'        => $pid,
-        'name'      => $prod['value'],
-        'totalQty'  => $totalQty,
-        // P5-3: isZero only when exactly zero — negative stock must NOT be hidden
-        // by the "Hide Zero Stock" filter (it's a data-integrity warning)
-        'isZero'    => ($totalQty == 0),
-        'isNeg'     => ($totalQty < 0),
-        'qtyParts'  => $qtyParts,
-    ];
-}
+/* ── Fetch groups for dropdown ── */
+$groups = db()->query("SELECT id, name FROM group_products ORDER BY name")->fetchAll();
 ?>
 
+<!-- ═══════════════════════════════════════════════════════════════
+     PAGE TOOLBAR
+═══════════════════════════════════════════════════════════════ -->
 <div class="page-header">
   <div>
-    <h2 class="page-title">Inventory</h2>
+    <h2 class="page-title">Stock Overview</h2>
     <p class="page-subtitle">Live stock position across all products</p>
+  </div>
+  <div style="display:flex;gap:8px">
+    <button class="btn btn-ghost" id="btnPrintInventory">
+      <svg class="icon icon-print icon-15" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-print"></use></svg>
+      Print Inventory
+    </button>
+    <button class="btn btn-ghost" id="btnExportCsv">
+      <svg class="icon icon-download icon-15" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-download"></use></svg>
+      Export CSV
+    </button>
   </div>
 </div>
 
-<!-- ── Toolbar ─────────────────────────────────────────────── -->
-<div class="card">
-    <div class="card-header">
-        <span class="card-title">Inventory</span>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-            <div class="search-bar">
-                <svg class="icon icon-search" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-search"></use></svg>
-                <input type="text" id="invSearch" placeholder="Search product…">
-            </div>
-            <label class="check-row">
-                <input type="checkbox" id="hideZero" checked> Hide Zero Stock
-            </label>
-            <button class="btn btn-sm btn-act-print" onclick="openInventoryPrint()">
-                <svg class="icon icon-print icon-14" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-print"></use></svg>
-                Print
-            </button>
-        </div>
+<!-- ═══════════════════════════════════════════════════════════════
+     FILTER STRIP
+═══════════════════════════════════════════════════════════════ -->
+<div class="card mb-14">
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+    <div class="search-bar" style="flex:1;min-width:200px">
+      <svg class="icon icon-search" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-search"></use></svg>
+      <input type="text" id="invSearch" placeholder="Search item / code…">
     </div>
-
-    <div class="table-wrap">
-        <table class="data-table" id="invTable">
-            <thead><tr>
-                <th>Product Name</th>
-                <th>Quantity</th>
-                <th>Status</th>
-                <th style="width:60px;text-align:center">History</th>
-            </tr></thead>
-            <tbody id="invTbody">
-                <?php if (empty($invRows)): ?>
-                    <tr>
-                        <td colspan="4">
-                        <div class="empty-state">
-                            <svg class="icon icon-monitor" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-monitor"></use></svg>
-                            <p>No products defined. Add products in <a href="<?= APP_BASE ?>/modules/settings/index.php">Settings → Dropdown Values</a>.</p>
-                        </div>
-                    </td></tr>
-                <?php else: ?>
-                    <?php foreach ($invRows as $row): ?>
-                    
-                        <tr class="inv-row <?= $row['isZero'] ? 'zero-row' : '' ?> <?= $row['isNeg'] ? 'neg-row' : '' ?>"
-                            data-id="<?= $row['id'] ?>"
-                            data-name="<?= htmlspecialchars($row['name'], ENT_QUOTES) ?>"
-                            data-product="<?= strtolower(htmlspecialchars($row['name'])) ?>"
-                            data-zero="<?= $row['isZero'] ? '1' : '0' ?>"
-                            data-neg="<?= $row['isNeg'] ? '1' : '0' ?>"
-                            >
-                            
-                            <td><strong><?= htmlspecialchars($row['name']) ?></strong></td>
-                            
-                            <td>
-                                <?php if (empty($row['qtyParts'])): ?>
-                                    <span class="c-text3">0</span>
-                                <?php else: ?>
-                                    <?php foreach ($row['qtyParts'] as $p): ?>
-                                        <span class="badge <?= $p['val'] < 0 ? 'badge-red' : 'badge-blue' ?>" style="margin:1px">
-                                            <?= fmtQty($p['val']) ?> <?= htmlspecialchars($p['uom']) ?>
-                                        </span>
-                                    <?php endforeach; ?>
-                                <?php endif; ?>
-                            </td>
-                            
-
-                            
-                            <td>
-                                <?php if ($row['totalQty'] < 0): ?>
-                                    <span class="badge badge-red">⚠ Negative</span>
-                                <?php elseif ($row['totalQty'] == 0): ?>
-                                    <span class="badge badge-gray">Out of Stock</span>
-                                <?php elseif ($row['totalQty'] < 10): ?>
-                                    <span class="badge badge-orange">Low Stock</span>
-                                <?php else: ?>
-                                    <span class="badge badge-green">In Stock</span>
-                                <?php endif; ?>
-                            </td>
-                            <td style="text-align:center">
-                                <a href="ledger.php?id=<?= $row['id'] ?>&name=<?= urlencode($row['name']) ?>"
-                                    class="btn btn-icon-xs btn-act-view"
-                                    title="View Product History">
-                                    <svg class="icon icon-eye icon-15" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-eye"></use></svg>
-                                </a>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
-                <?php endif; ?>
-            </tbody>
-        </table>
+    <div class="form-group" style="margin:0;min-width:160px">
+      <label class="form-label">Group</label>
+      <select id="filterGroup" class="form-control">
+        <option value="">All Groups</option>
+        <?php foreach ($groups as $g): ?>
+          <option value="<?= $g['id'] ?>"><?= htmlspecialchars($g['name']) ?></option>
+        <?php endforeach; ?>
+      </select>
     </div>
-
-    <div id="noResultsMsg" style="display:none;padding:20px;text-align:center;color:var(--text-3);font-size:13px">
-        No products match your filter.
+    <div class="form-group" style="margin:0;min-width:160px">
+      <label class="form-label">Status</label>
+      <select id="filterStatus" class="form-control">
+        <option value="">All</option>
+        <option value="in_stock">In Stock</option>
+        <option value="low_stock">Low Stock</option>
+        <option value="out_of_stock">Out of Stock</option>
+      </select>
     </div>
-    <div class="pagination" id="invPagination"></div>
+    <a href="#" id="btnResetFilters" class="btn btn-ghost" style="margin-bottom:2px;display:none">Reset</a>
+  </div>
 </div>
 
-<!-- ── Group Product Availability ─────────────────────────── -->
-<?php if (!empty($groups)): ?>
-<div class="card" style="margin-top:20px">
-    <div class="card-header">
-        <span class="card-title">Group Product Availability</span>
-        <div style="display:flex;gap:10px;align-items:center">
-            <div class="search-bar">
-                <svg class="icon icon-search" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-search"></use></svg>
-                <input type="text" id="grpSearch" placeholder="Search group…">
-            </div>
-        </div>
-    </div>
-    <div class="table-wrap">
-        <table class="data-table" id="grpTable">
-            <thead><tr>
-                <th>Group Name</th>
-                <th>Product 1 (Box)</th>
-                <th class="text-right">P1 Stock</th>
-                <th>Product 2 (Lid)</th>
-                <th class="text-right">P2 Stock</th>
-                <th class="text-right">Sets Available</th>
-                <th>Status</th>
-                <th style="width:60px;text-align:center">History</th>
-            </tr></thead>
-            <tbody id="grpTbody">
-                <?php foreach ($groupAvailability as $ga):
-                    $avail = $ga['avail'];
-                    $g     = $ga['group'];
-                ?>
-                <tr class="grp-row"
-                    data-name="<?= strtolower(htmlspecialchars($g['name'])) ?>"
-                    data-p1="<?= strtolower(htmlspecialchars($g['p1_name'])) ?>"
-                    data-p2="<?= strtolower(htmlspecialchars($g['p2_name'])) ?>">
-                    <td><strong><?= htmlspecialchars($g['name']) ?></strong></td>
-                    <td><?= htmlspecialchars($g['p1_name']) ?></td>
-                    <td style="text-align:right;font-family:var(--font-mono);font-weight:600">
-                        <?= fmtQty($ga['p1_qty']) ?>
-                    </td>
-                    <td><?= htmlspecialchars($g['p2_name']) ?></td>
-                    <td style="text-align:right;font-family:var(--font-mono);font-weight:600">
-                        <?= fmtQty($ga['p2_qty']) ?>
-                    </td>
-                    <td style="text-align:right;font-family:var(--font-mono);font-size:16px;font-weight:700;
-                        color:<?= $avail > 0 ? 'var(--success)' : 'var(--danger)' ?>">
-                        <?= $avail ?>
-                    </td>
-                    <td>
-                        <?php if ($avail <= 0): ?>
-                            <span class="badge badge-red">Not Available</span>
-                        <?php elseif ($avail < 5): ?>
-                            <span class="badge badge-orange">Low (<?= $avail ?>)</span>
-                        <?php else: ?>
-                            <span class="badge badge-green">Available</span>
-                        <?php endif; ?>
-                    </td>
-                    <td style="text-align:center">
-                        <a href="group_ledger.php?id=<?= $g['id'] ?>&name=<?= urlencode($g['name']) ?>"
-                           class="btn btn-icon-xs btn-act-view"
-                           title="View Group History">
-                            <svg class="icon icon-eye icon-15" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-eye"></use></svg>
-                        </a>
-                    </td>
-                </tr>
-                <?php endforeach; ?>
-            </tbody>
-        </table>
-    </div>
-    <div id="grpNoResults" style="display:none;padding:20px;text-align:center;color:var(--text-3);font-size:13px">
-        No groups match your search.
-    </div>
+<!-- ═══════════════════════════════════════════════════════════════
+     DATA TABLE
+═══════════════════════════════════════════════════════════════ -->
+<div class="table-shell">
+  <div class="table-wrap">
+    <table class="data-table" id="invTable">
+      <thead>
+        <tr>
+          <th class="sortable-th" data-col="item_code">#</th>
+          <th class="sortable-th" data-col="item_code">Item Code</th>
+          <th class="sortable-th" data-col="item_name">Item Name</th>
+          <th class="sortable-th" data-col="group_name">Group</th>
+          <th class="sortable-th" data-col="unit">Unit</th>
+          <th class="sortable-th" data-col="in_hand">In Hand</th>
+          <th class="sortable-th" data-col="reserved">Reserved</th>
+          <th class="sortable-th" data-col="available">Available</th>
+          <th class="sortable-th" data-col="value">Value</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="invTbody"></tbody>
+    </table>
+  </div>
 </div>
-<?php endif; ?>
+<div class="pagination" id="invPagination"></div>
 
+<?php require_once '../../includes/footer.php'; include_layout_footer_assets(); ?>
 <script>
-(function () {
-    var inp = document.getElementById('grpSearch');
-    if (!inp) return;
-    inp.addEventListener('input', debounce(function () {
-        var q    = inp.value.toLowerCase().trim();
-        var rows = document.querySelectorAll('#grpTbody .grp-row');
-        var vis  = 0;
-        rows.forEach(function (tr) {
-            var match = !q
-                || tr.dataset.name.includes(q)
-                || tr.dataset.p1.includes(q)
-                || tr.dataset.p2.includes(q);
-            tr.style.display = match ? '' : 'none';
-            if (match) vis++;
-        });
-        document.getElementById('grpNoResults').style.display = vis === 0 ? 'block' : 'none';
-    }));
-}());
-</script>
+const AJAX = window.APP_BASE + '/modules/inventory/ajax_inventory.php';
+let currentPage = 1;
+const MODULE_KEY = 'erp_sort_inventory';
 
-<?php
-require_once '../../includes/footer.php';
-include_layout_footer_assets();
-?>
+/* ── URL State Management ─────────────────────────────────────── */
+const urlState = {
+  read() {
+    const params = new URLSearchParams(window.location.search);
+    return {
+      search: params.get('search') || '',
+      group_id: params.get('group_id') || '',
+      status: params.get('status') || '',
+      sort_col: params.get('sort_col') || localStorage.getItem(MODULE_KEY) || 'item_name',
+      sort_dir: params.get('sort_dir') || localStorage.getItem(MODULE_KEY + '_dir') || 'ASC'
+    };
+  },
+  push(state) {
+    const params = new URLSearchParams();
+    if (state.search) params.set('search', state.search);
+    if (state.group_id) params.set('group_id', state.group_id);
+    if (state.status) params.set('status', state.status);
+    if (state.sort_col && state.sort_col !== 'item_name') params.set('sort_col', state.sort_col);
+    if (state.sort_dir && state.sort_dir !== 'ASC') params.set('sort_dir', state.sort_dir);
+    const newUrl = params.toString() ? '?' + params.toString() : window.location.pathname;
+    window.history.pushState({}, '', newUrl);
+    localStorage.setItem(MODULE_KEY, state.sort_col || 'item_name');
+    localStorage.setItem(MODULE_KEY + '_dir', state.sort_dir || 'ASC');
+  }
+};
 
-<script>
-const INV_PER_PAGE = 25;
-let invCurrentPage = 1;
+/* ── Helpers ───────────────────────────────────────────────── */
+function esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function fmtMoney(n) { return Number(n||0).toLocaleString('en-BD', {minimumFractionDigits:2, maximumFractionDigits:2}); }
 
-function applyFilters(resetPage = true) {
-    if (resetPage) invCurrentPage = 1;
-    const hideZ  = document.getElementById('hideZero').checked;
-    const search = document.getElementById('invSearch').value.toLowerCase().trim();
-
-    // Collect matching rows
-    const allRows = Array.from(document.querySelectorAll('#invTbody tr.inv-row'));
-    const visible = allRows.filter(tr => {
-        const isZero   = tr.dataset.zero === '1';
-        const isNeg    = tr.dataset.neg  === '1';
-        const prodName = tr.dataset.product || '';
-        // P5-3: negative stock rows are always shown — hiding them would mask data errors
-        return (!search || prodName.includes(search)) && (!hideZ || !isZero || isNeg);
-    });
-
-    // Hide all first
-    allRows.forEach(tr => tr.style.display = 'none');
-
-    const total = visible.length;
-    const pages = Math.ceil(total / INV_PER_PAGE);
-    invCurrentPage = Math.min(invCurrentPage, pages || 1);
-    const start = (invCurrentPage - 1) * INV_PER_PAGE;
-    const pageRows = visible.slice(start, start + INV_PER_PAGE);
-    pageRows.forEach(tr => tr.style.display = '');
-
-    document.getElementById('noResultsMsg').style.display = total === 0 ? 'block' : 'none';
-    buildPagination('invPagination', total, INV_PER_PAGE, invCurrentPage, p => {
-        invCurrentPage = p;
-        applyFilters(false);
-    });
+function getFilters() {
+  return {
+    search: document.getElementById('invSearch').value,
+    group_id: document.getElementById('filterGroup').value,
+    status: document.getElementById('filterStatus').value
+  };
 }
-document.getElementById('hideZero').addEventListener('change', () => applyFilters());
-document.getElementById('invSearch').addEventListener('input', debounce(() => applyFilters()));
-applyFilters();
 
-function openInventoryPrint() {
+function hasActiveFilters() {
+  const f = getFilters();
+  const s = urlState.read();
+  return !!(f.search || f.group_id || f.status || (s.sort_col && s.sort_col !== 'item_name'));
+}
+
+/* ── Load Table ─────────────────────────────────────────────── */
+async function loadTable(page = 1) {
+  currentPage = page;
+  showTableLoading('invTbody', 10);
+  
+  const f = getFilters();
+  const s = urlState.read();
+  
+  const params = new URLSearchParams({
+    action: 'list',
+    page,
+    search: f.search,
+    group_id: f.group_id,
+    status: f.status,
+    sort_col: s.sort_col,
+    sort_dir: s.sort_dir
+  });
+  
+  const r = await apiGet(AJAX + '?' + params.toString());
+  const tbody = document.getElementById('invTbody');
+  
+  if (!r.success || !r.rows.length) {
+    tbody.innerHTML = '<tr><td colspan="10"><div class="empty-state"><svg class="icon icon-info" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-info"></use></svg><p>No inventory items found.</p></div></td></tr>';
+    document.getElementById('invPagination').innerHTML = '';
+    document.getElementById('btnResetFilters').style.display = hasActiveFilters() ? '' : 'none';
+    return;
+  }
+  
+  tbody.innerHTML = r.rows.map((row, i) => {
+    let rowClass = '';
+    if (row.status === 'out_of_stock') rowClass = 'row-danger';
+    else if (row.status === 'low_stock') rowClass = 'row-warning';
+    
+    return `<tr class="${rowClass}">
+      <td class="hint">${(page-1)*r.per_page+i+1}</td>
+      <td style="font-family:monospace;font-size:12px">${esc(row.item_code||'')}</td>
+      <td><strong>${esc(row.item_name)}</strong></td>
+      <td>${esc(row.group_name||'<span class="c-text3">—</span>')}</td>
+      <td>${esc(row.unit||'')}</td>
+      <td style="text-align:right;font-family:var(--font-mono)">${esc(row.in_hand||0)}</td>
+      <td style="text-align:right;font-family:var(--font-mono)">${esc(row.reserved||0)}</td>
+      <td style="text-align:right;font-family:var(--font-mono);font-weight:600">${esc(row.available||0)}</td>
+      <td style="text-align:right;font-family:var(--font-mono)">${fmtMoney(row.value||0)}</td>
+      <td>
+        <div style="display:flex;gap:3px;align-items:center">
+          <a href="ledger.php?id=${row.id}" class="btn btn-icon-xs btn-act-view" title="Ledger">
+            <svg class="icon icon-book-open icon-15" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-book-open"></use></svg>
+          </a>
+          ${canEdit ? `<button class="btn btn-icon-xs btn-act-edit" title="Adjust" onclick="adjustStock(${row.id})">
+            <svg class="icon icon-edit icon-15" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-edit"></use></svg>
+          </button>` : ''}
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+  
+  buildPagination('invPagination', r.total, r.per_page, r.page, p => loadTable(p));
+  document.getElementById('btnResetFilters').style.display = hasActiveFilters() ? '' : 'none';
+}
+
+/* ── Sortable Columns ───────────────────────────────────────── */
+function initSortable() {
+  document.querySelectorAll('.sortable-th').forEach(th => {
+    th.style.cursor = 'pointer';
+    th.addEventListener('click', () => {
+      const col = th.dataset.col;
+      const s = urlState.read();
+      if (s.sort_col === col) {
+        s.sort_dir = s.sort_dir === 'ASC' ? 'DESC' : 'ASC';
+      } else {
+        s.sort_col = col;
+        s.sort_dir = 'ASC';
+      }
+      urlState.push(s);
+      loadTable(1);
+    });
+  });
+}
+
+/* ── Reset Filters ──────────────────────────────────────────── */
+document.getElementById('btnResetFilters').addEventListener('click', (e) => {
+  e.preventDefault();
+  document.getElementById('invSearch').value = '';
+  document.getElementById('filterGroup').value = '';
+  document.getElementById('filterStatus').value = '';
+  const s = urlState.read();
+  s.search = ''; s.group_id = ''; s.status = '';
+  urlState.push(s);
+  loadTable(1);
+});
+
+/* ── Filter Change Handlers ─────────────────────────────────── */
+['invSearch', 'filterGroup', 'filterStatus'].forEach(id => {
+  document.getElementById(id).addEventListener('change', () => {
+    const f = getFilters();
+    const s = urlState.read();
+    s.search = f.search; s.group_id = f.group_id; s.status = f.status;
+    urlState.push(s);
+    loadTable(1);
+  });
+  if (id === 'invSearch') {
+    document.getElementById(id).addEventListener('input', debounce(() => {
+      const f = getFilters();
+      const s = urlState.read();
+      s.search = f.search; s.group_id = f.group_id; s.status = f.status;
+      urlState.push(s);
+      loadTable(1);
+    }, 300));
+  }
+});
+
+/* ── Export CSV ─────────────────────────────────────────────── */
+document.getElementById('btnExportCsv').addEventListener('click', async () => {
+  const f = getFilters();
+  const s = urlState.read();
+  const params = new URLSearchParams({
+    action: 'export_csv',
+    search: f.search,
+    group_id: f.group_id,
+    status: f.status,
+    sort_col: s.sort_col,
+    sort_dir: s.sort_dir
+  });
+  window.open(AJAX + '?' + params.toString(), '_blank');
+});
+
+/* ── Print Inventory ────────────────────────────────────────── */
+document.getElementById('btnPrintInventory').addEventListener('click', () => {
   window.open('print_inventory.php', '_blank');
-}
+});
+
+/* ── Init ───────────────────────────────────────────────────── */
+const canEdit = <?= can('edit') ? 'true' : 'false' ?>;
+(function() {
+  const s = urlState.read();
+  document.getElementById('invSearch').value = s.search || '';
+  document.getElementById('filterGroup').value = s.group_id || '';
+  document.getElementById('filterStatus').value = s.status || '';
+  initSortable();
+  loadTable(1);
+})();
 </script>
-
-<script>
-/* ── Product Ledger ─────────────────────────────────────── */
-
-// Defensive helper: wrap esc() with fallback in case window.esc isn't available
-// (This pattern avoids redeclaring the non-configurable window.esc property)
-function escapeHTML(s) {
-    if (window.esc) return window.esc(s);
-    const d = document.createElement('div');
-    d.textContent = s ?? '';
-    return d.innerHTML;
-}
-
-
-function fmtQ(n) {
-    const v = parseFloat(n);
-    if (isNaN(v)) return '0';
-    if (v % 1 === 0) return v.toLocaleString('en');
-    return parseFloat(v.toFixed(3)).toLocaleString('en', {maximumFractionDigits:3});
-}
-</script>
-
-
-
 <?php include_layout_footer_close(); ?>

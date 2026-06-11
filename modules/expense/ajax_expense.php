@@ -335,6 +335,91 @@ try {
             break;
         }
 
+        /* ── Bulk delete expenses (admin only) ───────────────── */
+        case 'bulk_delete': {
+            if (!is_admin()) require_perm('admin');
+            $ids = json_decode($_POST['ids'] ?? '[]', true);
+            if (empty($ids)) json_response(['success' => false, 'error' => 'No IDs provided'], 422);
+
+            $pdo = db();
+            $pdo->beginTransaction();
+            try {
+                $placeholders = implode(',', array_fill(0, count($ids), '?'));
+                // Only delete draft expenses
+                $stmt = $pdo->prepare("SELECT expense_no, status FROM expenses WHERE id IN ($placeholders) AND status = 'draft'");
+                $stmt->execute($ids);
+                $deletable = $stmt->fetchAll(PDO::FETCH_COLUMN);
+
+                if (empty($deletable)) {
+                    $pdo->rollBack();
+                    json_response(['success' => false, 'error' => 'No deletable (draft) expenses found'], 403);
+                }
+
+                $delStmt = $pdo->prepare("DELETE FROM expenses WHERE id IN ($placeholders) AND status = 'draft'");
+                $delStmt->execute($ids);
+                $deleted = $delStmt->rowCount();
+
+                foreach ($ids as $id) {
+                    log_activity('expense', 'bulk_delete', "Expense #$id deleted via bulk action", $id);
+                }
+
+                $pdo->commit();
+                json_response(['success' => true, 'deleted' => $deleted]);
+            } catch (Exception $ex) {
+                $pdo->rollBack();
+                throw $ex;
+            }
+            break;
+        }
+
+        /* ── Export CSV ───────────────────────────────────────── */
+        case 'export_csv': {
+            require_perm('view');
+            $search     = trim($_GET['search'] ?? '');
+            $cat_id     = (int)($_GET['category_id'] ?? 0);
+            $status     = trim($_GET['status'] ?? '');
+            $date_from  = trim($_GET['date_from'] ?? '');
+            $date_to    = trim($_GET['date_to'] ?? '');
+
+            $where = ['1=1']; $params = [];
+            if ($search) {
+                $where[]  = '(e.expense_no LIKE ? OR e.note LIKE ?)';
+                $params[] = "%$search%"; $params[] = "%$search%";
+            }
+            if ($cat_id) { $where[] = 'e.category_id=?'; $params[] = $cat_id; }
+            if ($status)  { $where[] = 'e.status=?';      $params[] = $status; }
+            if ($date_from) { $where[] = 'e.expense_date >= ?'; $params[] = $date_from; }
+            if ($date_to)   { $where[] = 'e.expense_date <= ?'; $params[] = $date_to; }
+            $w = implode(' AND ', $where);
+
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="expenses_' . date('Y-m-d') . '.csv"');
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['Expense No', 'Date', 'Category', 'Description', 'Amount', 'Payment Mode', 'Ref No', 'Status']);
+
+            $stmt = db()->prepare("
+                SELECT e.expense_no, e.expense_date, ec.name AS category, e.note,
+                       e.amount, e.method, e.reference, e.status
+                FROM expenses e
+                JOIN expense_categories ec ON e.category_id = ec.id
+                WHERE $w ORDER BY e.id DESC");
+            $stmt->execute($params);
+            while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+                fputcsv($out, [
+                    $row['expense_no'],
+                    $row['expense_date'],
+                    $row['category'],
+                    $row['note'] ?? '',
+                    $row['amount'],
+                    $row['method'],
+                    $row['reference'] ?? '',
+                    $row['status']
+                ]);
+            }
+            fclose($out);
+            exit;
+        }
+
         default:
             json_response(['success' => false, 'error' => 'Unknown action'], 400);
     }

@@ -217,56 +217,116 @@ try {
 
         /* ── List (Manager table) ────────────────────────────── */
         case 'list':
-            $page     = max(1, (int)($_GET['page']     ?? 1));
-            $perPage  = min(200, max(1, (int)($_GET['per_page'] ?? 20)));
-            $search   = trim($_GET['search'] ?? '');
-            $unbilled = isset($_GET['unbilled']) && $_GET['unbilled'] == '1';
-            $offset   = ($page - 1) * $perPage;
+            $page       = max(1, (int)($_GET['page'] ?? 1));
+            $perPage    = 20;
+            $search     = trim($_GET['search'] ?? '');
+            $partyId    = isset($_GET['party_id']) && $_GET['party_id'] !== '' ? (int)$_GET['party_id'] : null;
+            $from       = trim($_GET['from'] ?? '');
+            $to         = trim($_GET['to'] ?? '');
+            $sortCol    = $_GET['sort_col'] ?? '';
+            $sortDir    = in_array(strtoupper($_GET['sort_dir'] ?? ''), ['ASC','DESC']) ? strtoupper($_GET['sort_dir']) : 'DESC';
+            $offset     = ($page - 1) * $perPage;
+
+            // Whitelist sortable columns
+            $allowedSorts = ['so.id' => 'so.id', 'so.dc_no' => 'so.dc_no', 'so.date' => 'so.date',
+                             'c.name' => 'c.name', 'total_qty' => 'total_qty'];
+            $orderBy = isset($allowedSorts[$sortCol]) ? $allowedSorts[$sortCol] . ' ' . $sortDir : 'so.id DESC';
 
             $where  = '1=1';
             $params = [];
             if ($search) {
-                $where  .= ' AND (so.date LIKE ? OR so.invoice LIKE ? OR c.name LIKE ? OR so.id=?)';
-                $like    = "%$search%";
-                $params  = [$like, $like, $like, is_numeric($search) ? (int)$search : 0];
+                $where  .= ' AND (so.date LIKE ? OR c.name LIKE ? OR so.id=?)';
+                $like   = "%$search%";
+                $params = [$like, $like, is_numeric($search) ? (int)$search : 0];
             }
-            if ($unbilled) {
-                $where .= ' AND so.id NOT IN (SELECT stock_out_id FROM invoices WHERE stock_out_id IS NOT NULL)';
+            if ($partyId) {
+                $where  .= ' AND so.company_id = ?';
+                $params[] = $partyId;
+            }
+            if ($from) {
+                $where  .= ' AND so.date >= ?';
+                $params[] = $from;
+            }
+            if ($to) {
+                $where  .= ' AND so.date <= ?';
+                $params[] = $to;
             }
 
-            $total = db()->prepare(
-                "SELECT COUNT(*) FROM stock_out so JOIN companies c ON so.company_id=c.id WHERE $where");
+            $total = db()->prepare("SELECT COUNT(*) FROM stock_out so LEFT JOIN companies c ON so.company_id=c.id WHERE $where");
             $total->execute($params);
             $total = (int)$total->fetchColumn();
 
             $stmt = db()->prepare("
-                SELECT so.id, so.date, so.invoice, so.invoice_auto, c.name AS company
-                FROM stock_out so JOIN companies c ON so.company_id=c.id
-                WHERE $where ORDER BY so.id DESC LIMIT " . (int)$perPage . " OFFSET " . (int)$offset);
+                SELECT so.id, so.dc_no, so.date, so.company_id, c.name AS party, so.vehicle_no,
+                       (SELECT COUNT(*) FROM stock_out_items WHERE stock_out_id=so.id) AS items_count,
+                       COALESCE((SELECT SUM(qty) FROM stock_out_items WHERE stock_out_id=so.id AND qty>0),0) AS total_qty
+                FROM stock_out so LEFT JOIN companies c ON so.company_id=c.id
+                WHERE $where ORDER BY $orderBy LIMIT " . (int)$perPage . " OFFSET " . (int)$offset);
             $stmt->execute($params);
             $rows = $stmt->fetchAll();
 
-            /* Aggregate totals per header row — single query instead of N+1 */
-            if ($rows) {
-                $ids = implode(',', array_map('intval', array_column($rows, 'id')));
-                $aggStmt = db()->query("
-                    SELECT i.stock_out_id, qu.value AS qty_uom, SUM(i.qty) AS total_qty
-                    FROM stock_out_items i
-                    LEFT JOIN dropdown_values qu ON i.qty_uom_id = qu.id
-                    WHERE i.stock_out_id IN ($ids) AND i.qty > 0 AND qu.value IS NOT NULL
-                    GROUP BY i.stock_out_id, qu.value");
-                $aggMap = [];
-                foreach ($aggStmt->fetchAll() as $a) {
-                    $aggMap[$a['stock_out_id']][$a['qty_uom']] = ($aggMap[$a['stock_out_id']][$a['qty_uom']] ?? 0) + (float)$a['total_qty'];
-                }
-                foreach ($rows as &$row) {
-                    $row['total_qty'] = $aggMap[$row['id']] ?? [];
-                }
-                unset($row);
-            }
-
             json_response(['success'=>true,'rows'=>$rows,'total'=>$total,'page'=>$page,'per_page'=>$perPage]);
             break;
+
+        /* ── Export CSV ─────────────────────────────────────── */
+        case 'export_csv':
+            require_perm('view');
+            $search     = trim($_GET['search'] ?? '');
+            $partyId    = isset($_GET['party_id']) && $_GET['party_id'] !== '' ? (int)$_GET['party_id'] : null;
+            $from       = trim($_GET['from'] ?? '');
+            $to         = trim($_GET['to'] ?? '');
+            $sortCol    = $_GET['sort_col'] ?? '';
+            $sortDir    = in_array(strtoupper($_GET['sort_dir'] ?? ''), ['ASC','DESC']) ? strtoupper($_GET['sort_dir']) : 'DESC';
+
+            $allowedSorts = ['so.id' => 'so.id', 'so.dc_no' => 'so.dc_no', 'so.date' => 'so.date',
+                             'c.name' => 'c.name', 'total_qty' => 'total_qty'];
+            $orderBy = isset($allowedSorts[$sortCol]) ? $allowedSorts[$sortCol] . ' ' . $sortDir : 'so.id DESC';
+
+            $where  = '1=1';
+            $params = [];
+            if ($search) {
+                $where  .= ' AND (so.date LIKE ? OR c.name LIKE ? OR so.id=?)';
+                $like   = "%$search%";
+                $params = [$like, $like, is_numeric($search) ? (int)$search : 0];
+            }
+            if ($partyId) {
+                $where  .= ' AND so.company_id = ?';
+                $params[] = $partyId;
+            }
+            if ($from) {
+                $where  .= ' AND so.date >= ?';
+                $params[] = $from;
+            }
+            if ($to) {
+                $where  .= ' AND so.date <= ?';
+                $params[] = $to;
+            }
+
+            $stmt = db()->prepare("
+                SELECT so.id, so.dc_no, so.date, c.name AS party, so.vehicle_no,
+                       (SELECT COUNT(*) FROM stock_out_items WHERE stock_out_id=so.id) AS items_count,
+                       COALESCE((SELECT SUM(qty) FROM stock_out_items WHERE stock_out_id=so.id AND qty>0),0) AS total_qty
+                FROM stock_out so LEFT JOIN companies c ON so.company_id=c.id
+                WHERE $where ORDER BY $orderBy");
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll();
+
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="delivery_challans_' . date('Y-m-d') . '.csv"');
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['DC No', 'Date', 'Party', 'Items Count', 'Total Qty', 'Vehicle No']);
+            foreach ($rows as $r) {
+                fputcsv($out, [
+                    $r['dc_no'] ?? 'DC-'.$r['id'],
+                    $r['date'],
+                    $r['party'] ?? '',
+                    (int)$r['items_count'],
+                    (float)$r['total_qty'],
+                    $r['vehicle_no'] ?? ''
+                ]);
+            }
+            fclose($out);
+            exit;
 
         /* ── View single record ──────────────────────────────── */
         case 'view':

@@ -1,220 +1,232 @@
 <?php
 require_once '../../includes/config.php';
+require_once '../../includes/auth.php';
 require_once '../../includes/header.php';
+
 // ── Module guard ──────────────────────────────────────────────
 if (!is_module_enabled('stock_out')) {
     include_layout_header('Module Disabled', '');
-    echo module_disabled_html('Delivery Invoice');
+    echo module_disabled_html('Delivery Challans');
     require_once '../../includes/footer.php';
     include_layout_footer_close();
     exit;
 }
+
+$parties = db()->query("SELECT id, name FROM companies ORDER BY name")->fetchAll();
+
 // Breadcrumb
 $GLOBALS['breadcrumb_group'] = 'Stock Transactions';
 $GLOBALS['breadcrumb_page']  = 'Delivery Challans';
-include_layout_header('Delivery Challans', 'stock_out');
+include_layout_header('Delivery Challans (DC)', 'stock_out');
 ?>
 
-<div class="page-header">
-  <div>
-    <h2 class="page-title">Delivery Challans</h2>
-    <p class="page-subtitle">Record outgoing deliveries and dispatch</p>
+<div class="page-toolbar">
+  <nav class="breadcrumb">
+    <a href="<?= APP_BASE ?>/">Dashboard</a>
+    <span class="bc-sep">/</span><span class="bc-group">Stock Transactions</span>
+    <span class="bc-sep">/</span><span aria-current="page">Delivery Challans</span>
+  </nav>
+  <div class="page-actions">
+    <button class="btn btn-ghost btn-sm" id="btnExportCsv">Export CSV</button>
+    <a href="add.php" class="btn btn-primary btn-sm">+ New DC</a>
   </div>
-  <a href="add.php" class="btn btn-primary">+ New Delivery Invoice</a>
 </div>
 
-<div class="card">
-    <div class="card-header">
-        <span class="card-title">Delivery Challans</span>
-    </div>
-
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap">
-        <div class="search-bar" style="max-width:340px;flex:1">
-            <svg class="icon icon-search" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-search"></use></svg>
-            <input type="text" id="searchInput" placeholder="Search by ID, invoice, company, date…">
-        </div>
-    </div>
-
-    <div class="table-wrap">
-        <table class="data-table" id="soTable">
-            <thead><tr>
-                <th>#</th>
-                <th>Date</th>
-                <th>DI No</th>
-                <th>Company</th>
-                <th>Total Qty</th>
-                <th>Action</th>
-            </tr></thead>
-            <tbody id="soTbody">
-                <tr><td colspan="6"><div class="empty-state"><p>Loading…</p></div></td></tr>
-            </tbody>
-        </table>
-    </div>
-    <div class="pagination" id="soPagination"></div>
+<div class="filter-strip" id="filterStrip">
+  <input type="text" class="form-control" id="srchDc" placeholder="Search DC no / party…" style="flex:1;min-width:160px">
+  <select class="form-control" id="filterParty" style="min-width:140px">
+    <option value="">All Parties</option>
+    <?php foreach ($parties as $p): ?>
+      <option value="<?= $p['id'] ?>"><?= htmlspecialchars($p['name']) ?></option>
+    <?php endforeach; ?>
+  </select>
+  <input type="date" class="form-control" id="fFrom" style="width:130px">
+  <span style="color:var(--text-3);align-self:center">–</span>
+  <input type="date" class="form-control" id="fTo" style="width:130px">
+  <a href="#" class="btn-link text-sm" id="fReset" style="display:none;align-self:center;white-space:nowrap">Reset</a>
 </div>
 
-<!-- ── View Modal ────────────────────────────────────────────── -->
-<div id="viewModal" class="modal-backdrop" style="display:none">
-    <div class="modal-box" style="max-width:720px;width:95%;text-align:left">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-            <h3 id="viewModalTitle">Delivery Invoice #</h3>
-            <button onclick="document.getElementById('viewModal').style.display='none'"
-                class="btn-close-inline" title="Close"><svg class="icon icon-x icon-18" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-x"></use></svg></button>
-        </div>
-        <div id="viewModalBody"></div>
-        <div style="margin-top:16px;display:flex;gap:8px">
-            <button id="viewPrintBtn" class="btn btn-icon-xs btn-act-print" title="Print"><svg class="icon icon-print icon-15" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-print"></use></svg></button>
-            <button id="viewEditBtn" class="btn btn-icon-xs btn-act-edit" title="Edit"><svg class="icon icon-edit icon-15" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-edit"></use></svg></button>
-        </div>
-    </div>
+<!-- Stock Out table -->
+<div class="table-shell">
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th class="sortable" data-col="so.id"># <span class="sort-icon"></span></th>
+          <th class="sortable" data-col="so.dc_no">DC No <span class="sort-icon"></span></th>
+          <th class="sortable" data-col="so.date">Date <span class="sort-icon"></span></th>
+          <th class="sortable" data-col="c.name">Party <span class="sort-icon"></span></th>
+          <th>Items</th>
+          <th class="sortable text-right" data-col="total_qty">Total Qty <span class="sort-icon"></span></th>
+          <th>Vehicle No</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="dcTbody"></tbody>
+    </table>
+  </div>
 </div>
+<div class="pagination" id="dcPagination"></div>
+
+<!-- View Modal -->
+<div class="modal-backdrop" id="viewModal" style="display:none">
+  <div class="modal modal-lg">
+    <div class="modal-header">
+      <h3 class="modal-title" id="viewModalTitle">DC</h3>
+      <button class="modal-close" id="viewModalClose" title="Close"><svg class="icon icon-x icon-18" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-x"></use></svg></button>
+    </div>
+    <div class="modal-body" id="viewModalBody" style="padding:0"></div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" id="viewPrintBtn">Print</button>
+    </div>
+  </div>
+</div>
+
 <?php
 require_once '../../includes/footer.php';
 include_layout_footer_assets();
 ?>
 <script>
-// Inline fallback — app.js may not be parsed yet when loadTable() first runs
-if (typeof showTableLoading === 'undefined') {
-  function showTableLoading(tbodyId, colspan = 7) {
-    const el = document.getElementById(tbodyId);
-    if (el) el.innerHTML = `<tr><td colspan="${colspan}"><div class="table-loading"><div class="spinner"></div><span>Loading…</span></div></td></tr>`;
+const AJAX = `${window.APP_BASE || ''}/modules/stock_out/ajax_stock_out.php`;
+
+/* ── state ── */
+let currentPage = 1, currentSearch = '', currentParty = '';
+let currentFrom = '', currentTo = '';
+let _dcSort;
+
+/* ── utils ── */
+function fmt(n) { return parseFloat(n).toLocaleString('en', {minimumFractionDigits:2, maximumFractionDigits:2}); }
+function esc(s) { return (s||'').toString().replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+/* ════════════════════════════════════════
+   DC LIST
+════════════════════════════════════════ */
+async function loadTable(page = 1) {
+  currentPage = page;
+  showTableLoading('dcTbody', 8);
+  const {col, dir} = _dcSort ? _dcSort.get() : {col:'', dir:'desc'};
+  const r = await apiGet(
+    `${AJAX}?action=list&page=${page}` +
+    `&search=${encodeURIComponent(currentSearch)}&party_id=${currentParty}` +
+    `&from=${currentFrom}&to=${currentTo}` +
+    `&sort_col=${col}&sort_dir=${dir}`
+  );
+  updateFilterUrl();
+  const tbody = document.getElementById('dcTbody');
+  if (!r.success || !r.rows.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-cell2">No delivery challans found.</td></tr>`;
+    document.getElementById('dcPagination').innerHTML = '';
+    return;
   }
-  window.showTableLoading = showTableLoading;
-}
-// BASE is defined globally in app.js
-let currentPage   = 1;
-let currentSearch = '';
-
-async function loadTable(page = 1, search = '') {
-    currentPage   = page;
-    currentSearch = search;
-    showTableLoading('soTbody', 6);
-    const r = await apiGet(
-        `${BASE}/modules/stock_out/ajax_stock_out.php?action=list&page=${page}&search=${encodeURIComponent(search)}`);
-    const tbody = document.getElementById('soTbody');
-
-    if (!r.success || !r.rows.length) {
-        tbody.innerHTML = `<tr><td colspan="6"><div class="empty-state">
-            <svg class="icon icon-download" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-download"></use></svg>
-            <p>No records found.</p></div></td></tr>`;
-        document.getElementById('soPagination').innerHTML = '';
-        return;
-    }
-
-    tbody.innerHTML = r.rows.map(row => {
-        const qtyStr = Object.entries(row.total_qty || {})
-            .map(([u,v]) => `<span class="badge badge-blue">${fmtNum(v)} ${esc(u)}</span>`)
-            .join(' ') || '—';
-        const inv = row.invoice
-            ? `<span class="badge badge-green">${esc(row.invoice)}</span>`
-            : '<span class="badge badge-gray">—</span>';
-        return `<tr>
-            <td><span class="badge badge-gray">${esc(String(row.id))}</span></td>
-            <td>${esc(row.date)}</td>
-            <td>${inv}</td>
-            <td>${esc(row.company)}</td>
-            <td>${qtyStr}</td>
-            <td class="table-actions">
-                <button class="btn btn-icon-xs btn-act-view btn-view"   data-id="${row.id}" title="View"><svg class="icon icon-eye" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-eye"></use></svg></button>
-                <a href="add.php?edit=${row.id}"                class="btn btn-icon-xs btn-act-edit" title="Edit"><svg class="icon icon-edit" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-edit"></use></svg></a>
-                <a href="${BASE}/modules/billing/index.php?so_id=${row.id}" class="btn btn-icon-xs btn-act-invoice" title="Create/View Invoice"><svg class="icon icon-file-text" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-file-text"></use></svg></a>
-                <a href="print.php?id=${row.id}" target="_blank" class="btn btn-icon-xs btn-act-print" title="Print"><svg class="icon icon-print" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-print"></use></svg></a>
-                <button class="btn btn-icon-xs btn-danger btn-delete" data-id="${row.id}" title="Delete"><svg class="icon icon-trash" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-trash"></use></svg></button>
-            </td>
-        </tr>`;
-    }).join('');
-
-    buildPagination('soPagination', r.total, r.per_page, r.page,
-        p => loadTable(p, currentSearch));
+  tbody.innerHTML = r.rows.map(row => {
+    const itemsCount = row.items_count || 0;
+    const totalQty = row.total_qty || 0;
+    return `<tr data-id="${row.id}">
+      <td class="mono" style="color:var(--text-3);font-size:11px">${row.id}</td>
+      <td><strong>${esc(row.dc_no || 'DC-'+row.id)}</strong></td>
+      <td class="mono">${row.date}</td>
+      <td>${esc(row.party)}</td>
+      <td><span class="badge badge-blue">${itemsCount}</span></td>
+      <td class="mono text-right-med">${fmt(totalQty)}</td>
+      <td>${esc(row.vehicle_no || '—')}</td>
+      <td>
+        <div style="display:flex;gap:3px;flex-wrap:wrap;align-items:center">
+          <button class="btn btn-icon-xs btn-act-view" onclick="openView(${row.id})" title="View"><svg class="icon icon-eye" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-eye"></use></svg></button>
+          <a href="${window.APP_BASE||''}/modules/stock_out/print.php?id=${row.id}" target="_blank" class="btn btn-icon-xs btn-act-print" title="Print"><svg class="icon icon-print" viewBox="0 0 24 24"><use href="../../assets/icons/icons.svg#icon-print"></use></svg></a>
+        </div>
+      </td>
+    </tr>`;
+  }).join('');
+  buildPagination('dcPagination', r.total, r.per_page, r.page, loadTable);
 }
 
-function fmtNum(n) {
-    const v = parseFloat(n);
-    if (v % 1 === 0) return v.toLocaleString('en');
-    return parseFloat(v.toFixed(3)).toLocaleString('en', { maximumFractionDigits: 3 });
-}
-
-/* Search */
-document.getElementById('searchInput').addEventListener('input',
-    debounce(e => loadTable(1, e.target.value)));
-
-/* Actions */
-document.getElementById('soTbody').addEventListener('click', async e => {
-
-    /* Delete */
-    if (e.target.classList.contains('btn-delete')) {
-        const id = e.target.dataset.id;
-        confirmAction('Delete Delivery Invoice', `Delete record #${id}? This cannot be undone.`, async () => {
-            const r = await apiPost(`${BASE}/modules/stock_out/ajax_stock_out.php`, { action:'delete', id });
-            if (r.success) { showToast('Deleted.', 'success'); loadTable(currentPage, currentSearch); }
-            else showToast(r.error || 'Error', 'error');
-        });
-    }
-
-    /* View */
-    if (e.target.classList.contains('btn-view')) {
-        const id = e.target.dataset.id;
-        await openViewModal(id);
-    }
+/* ── filters ── */
+const srch = document.getElementById('srchDc');
+srch.addEventListener('input', debounce(() => { currentSearch = srch.value; loadTable(1); }));
+document.getElementById('filterParty').addEventListener('change', e => { currentParty = e.target.value; loadTable(1); });
+document.getElementById('fFrom').addEventListener('change', e => { currentFrom = e.target.value; loadTable(1); });
+document.getElementById('fTo').addEventListener('change',   e => { currentTo   = e.target.value; loadTable(1); });
+document.getElementById('fReset').addEventListener('click', e => {
+  e.preventDefault();
+  currentSearch = ''; currentParty = '';
+  currentFrom = ''; currentTo = '';
+  srch.value = '';
+  document.getElementById('filterParty').value = '';
+  document.getElementById('fFrom').value = '';
+  document.getElementById('fTo').value   = '';
+  loadTable(1);
 });
 
-async function openViewModal(id) {
-    const r = await apiGet(`${BASE}/modules/stock_out/ajax_stock_out.php?action=view&id=${id}`);
-    if (!r.success) { showToast('Error loading record', 'error'); return; }
+/* ════════════════════════════════════════
+   VIEW DC
+════════════════════════════════════════ */
+async function openView(id) {
+  const r = await apiGet(`${AJAX}?action=view&id=${id}`);
+  if (!r.success) { showToast(r.error, 'error'); return; }
+  const h = r.header;
+  document.getElementById('viewModalTitle').textContent = `DC #${h.id}`;
 
-    const h = r.header;
-    document.getElementById('viewModalTitle').textContent = `Delivery Invoice #${h.id}`;
+  const itemRows = r.items.map(i => `
+    <tr>
+      <td>${i.row_type === 'group' ? '<span class="badge badge-green">Group</span>' : '<span class="badge badge-blue">Single</span>'}</td>
+      <td>${i.row_type === 'group' ? (esc(i.group_name) || '—') : (esc(i.product_name) || '—')}</td>
+      <td class="text-right">${fmt(parseFloat(i.qty||0))}</td>
+      <td>${esc(i.qty_uom_name || '')}</td>
+    </tr>`).join('');
 
-    /* totals */
-    const qtyMap = {};
-    r.items.forEach(i => {
-        if (i.qty > 0 && i.qty_uom_name) qtyMap[i.qty_uom_name] = (qtyMap[i.qty_uom_name] || 0) + parseFloat(i.qty);
-    });
-    const qtyStr = Object.entries(qtyMap).map(([u,v]) =>
-        `<span class="badge badge-blue">${fmtNum(v)} ${u}</span>`).join(' ') || '—';
+  document.getElementById('viewModalBody').innerHTML = `
+    <div style="padding:16px 20px">
+      <div class="grid-4" style="margin-bottom:14px;font-size:13px">
+        <div><span class="c-text2">DC No:</span> <strong>${esc(h.dc_no || 'DC-'+h.id)}</strong></div>
+        <div><span class="c-text2">Date:</span> <strong>${h.date}</strong></div>
+        <div><span class="c-text2">Party:</span> <strong>${esc(h.party)}</strong></div>
+        <div><span class="c-text2">Vehicle:</span> <strong>${esc(h.vehicle_no || '—')}</strong></div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>Type</th><th>Product</th><th class="text-right">Qty</th><th>Unit</th></tr></thead>
+          <tbody>${itemRows}</tbody>
+        </table>
+      </div>
+    </div>`;
 
-    const itemRows = r.items.map((i,idx) => `
-        <tr>
-            <td>${idx+1}</td>
-            <td>${i.row_type==='group'
-                ? '<span class="badge badge-green">Group</span>'
-                : '<span class="badge badge-blue">Single</span>'}</td>
-            <td>${i.row_type==='group' ? (i.group_name||'—') : (i.product_name||'—')}</td>
-            <td>${fmtNum(parseFloat(i.qty||0))} ${i.qty_uom_name||''}</td>
-        </tr>`).join('');
-
-    const noteHtml = h.note
-        ? `<div style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;font-size:13px;color:var(--text-2);margin-bottom:12px">
-               <strong style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--text-3)">Note</strong><br>
-               ${h.note.replace(/\n/g,'<br>')}
-           </div>` : '';
-
-    document.getElementById('viewModalBody').innerHTML = `
-        <div class="grid-4" style="margin-bottom:14px;font-size:13px">
-            <div><span class="c-text2">Date:</span> <strong>${esc(h.date)}</strong></div>
-            <div><span class="c-text2">Invoice:</span> <strong>${esc(h.invoice)||'—'}</strong></div>
-            <div><span class="c-text2">Company:</span> <strong>${esc(h.company)}</strong></div>
-            <div><span class="c-text2">Address:</span> <span class="fs-12">${esc(h.company_address)||'—'}</span></div>
-        </div>
-        <div class="table-wrap mb-12">
-            <table class="data-table">
-    <thead><tr><th>#</th><th>Type</th><th>Product</th><th>Qty</th></tr></thead>
-                <tbody>${itemRows}</tbody>
-            </table>
-        </div>
-        ${noteHtml}
-        <div class="totals-bar">
-            <span class="total-label">Total Qty:</span> ${qtyStr}
-        </div>`;
-
-    document.getElementById('viewPrintBtn').onclick = () =>
-        window.open(`${BASE}/modules/stock_out/print.php?id=${id}`, '_blank');
-    document.getElementById('viewEditBtn').onclick = () =>
-        window.location.href = `add.php?edit=${id}`;
-    document.getElementById('viewModal').style.display = 'flex';
+  document.getElementById('viewPrintBtn').onclick = () =>
+    window.open(`${window.APP_BASE||''}/modules/stock_out/print.php?id=${id}`, '_blank');
+  openModal('viewModal');
 }
 
-// Initialise after DOM + app.js are both ready
-loadTable(); // DOM already ready — app.js loaded before this script
+/* ── Export CSV ── */
+async function exportCsv() {
+  const {col, dir} = _dcSort ? _dcSort.get() : {col:'', dir:'desc'};
+  const q = new URLSearchParams({
+    action: 'export_csv',
+    search: currentSearch,
+    party_id: currentParty,
+    from: currentFrom,
+    to: currentTo,
+    sort_col: col,
+    sort_dir: dir
+  });
+  window.location.href = `${AJAX}?${q.toString()}`;
+}
+
+/* ── init ── */
+(function initStockOutPage() {
+  document.getElementById('viewModalClose').addEventListener('click', () => closeModal('viewModal'));
+  document.getElementById('viewModal').addEventListener('click', e => { if (e.target.id === 'viewModal') closeModal('viewModal'); });
+  document.getElementById('btnExportCsv').addEventListener('click', exportCsv);
+  _dcSort = initSort('stock_out', () => loadTable(1));
+
+  /* Restore URL filter state */
+  (function restoreUrlState() {
+    const p = urlState.read();
+    if (p.q)       { currentSearch = p.q; srch.value = p.q; }
+    if (p.party)   { currentParty = p.party; document.getElementById('filterParty').value = p.party; }
+    if (p.from)    { currentFrom = p.from; document.getElementById('fFrom').value = p.from; }
+    if (p.to)      { currentTo   = p.to;   document.getElementById('fTo').value   = p.to; }
+  })();
+
+  loadTable(1);
+})();
 </script>
 <?php include_layout_footer_close(); ?>

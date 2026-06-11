@@ -734,6 +734,252 @@ try {
         // PHASE 4 — Advance & Due Management
         // ════════════════════════════════════════════════════════
 
+        // ════════════════════════════════════════════════════════
+        // PHASE 4F — Advance List + Export (Phase 4G standard)
+        // ════════════════════════════════════════════════════════
+
+        /* ── List advances (Phase 4F standard with sort/summary) ── */
+        case 'list': {
+            require_perm('view');
+
+            $search      = trim($_GET['search'] ?? '');
+            $employee_id = (int)($_GET['employee_id'] ?? 0);
+            $status      = trim($_GET['status'] ?? '');
+            $from        = trim($_GET['from'] ?? '');
+            $to          = trim($_GET['to'] ?? '');
+            $sort_col    = $_GET['sort_col'] ?? 'given_date';
+            $sort_dir    = strtoupper($_GET['sort_dir'] ?? 'DESC');
+            $page        = max(1, (int)($_GET['page'] ?? 1));
+            $per_page    = 20;
+
+            // Whitelist sort columns
+            $allowed_sorts = ['id', 'given_date', 'amount', 'status', 'reason'];
+            if (!in_array($sort_col, $allowed_sorts)) $sort_col = 'given_date';
+            if (!in_array($sort_dir, ['ASC', 'DESC'])) $sort_dir = 'DESC';
+
+            $cond   = '1=1';
+            $params = [];
+
+            if ($search !== '') {
+                $cond .= ' AND (e.full_name LIKE ? OR e.emp_code LIKE ? OR sa.reason LIKE ?)';
+                $like = "%$search%";
+                $params = [$like, $like, $like];
+            }
+            if ($employee_id) {
+                $cond .= ' AND sa.employee_id = ?';
+                $params[] = $employee_id;
+            }
+            if ($status !== '' && in_array($status, ['Pending', 'Approved', 'Recovered'])) {
+                $cond .= ' AND sa.status = ?';
+                $params[] = $status;
+            }
+            if ($from) {
+                $cond .= ' AND sa.given_date >= ?';
+                $params[] = $from;
+            }
+            if ($to) {
+                $cond .= ' AND sa.given_date <= ?';
+                $params[] = $to;
+            }
+
+            // Summary stats
+            $sumStmt = db()->prepare("
+                SELECT 
+                    COALESCE(SUM(sa.amount), 0) AS total_advances,
+                    COALESCE(SUM(CASE WHEN sa.status = 'Recovered' THEN sa.amount ELSE 0 END), 0) AS total_recovered
+                FROM salary_advances sa
+                JOIN employees e ON e.id = sa.employee_id
+                WHERE $cond
+            ");
+            $sumStmt->execute($params);
+            $summary = $sumStmt->fetch();
+            $outstanding = (float)$summary['total_advances'] - (float)$summary['total_recovered'];
+
+            // Count total
+            $countStmt = db()->prepare("
+                SELECT COUNT(*) FROM salary_advances sa
+                JOIN employees e ON e.id = sa.employee_id
+                WHERE $cond
+            ");
+            $countStmt->execute($params);
+            $total = (int)$countStmt->fetchColumn();
+            $total_pages = max(1, ceil($total / $per_page));
+            $offset = ($page - 1) * $per_page;
+
+            $stmt = db()->prepare("
+                SELECT sa.id, sa.given_date AS date, sa.amount, sa.reason, sa.status,
+                       sa.recovered_amount AS recovered,
+                       (sa.amount - COALESCE(sa.recovered_amount, 0)) AS balance,
+                       e.full_name AS employee_name, e.emp_code
+                FROM salary_advances sa
+                JOIN employees e ON e.id = sa.employee_id
+                WHERE $cond
+                ORDER BY sa.$sort_col $sort_dir
+                LIMIT $per_page OFFSET $offset
+            ");
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll();
+
+            json_response([
+                'success' => true,
+                'rows' => $rows,
+                'summary' => [
+                    'total_advances' => (float)$summary['total_advances'],
+                    'total_recovered' => (float)$summary['total_recovered'],
+                    'outstanding' => $outstanding
+                ],
+                'pagination' => ['page' => $page, 'per_page' => $per_page, 'total' => $total, 'total_pages' => $total_pages]
+            ]);
+            break;
+        }
+
+        /* ── Get single advance ─────────────────────────────────── */
+        case 'get': {
+            require_perm('view');
+            $id = (int)($_GET['id'] ?? 0);
+            if (!$id) json_response(['success' => false, 'error' => 'Missing id'], 422);
+
+            $stmt = db()->prepare('SELECT sa.*, e.full_name, e.emp_code
+                                   FROM salary_advances sa
+                                   JOIN employees e ON e.id = sa.employee_id
+                                   WHERE sa.id = ?');
+            $stmt->execute([$id]);
+            $row = $stmt->fetch();
+            if (!$row) json_response(['success' => false, 'error' => 'Advance not found'], 404);
+
+            json_response(['success' => true, 'row' => $row]);
+            break;
+        }
+
+        /* ── Save advance (insert/update) ───────────────────────── */
+        case 'save': {
+            require_perm('create');
+
+            $employee_id = (int)($_POST['employee_id'] ?? 0);
+            $date        = trim($_POST['date'] ?? '');
+            $amount      = max(0, (float)($_POST['amount'] ?? 0));
+            $reason      = trim($_POST['reason'] ?? '');
+            $recovery_month = (int)($_POST['recovery_month'] ?? 0);
+            $recovery_year = (int)($_POST['recovery_year'] ?? 0);
+
+            if (!$employee_id) json_response(['success' => false, 'error' => 'Employee required'], 422);
+            if (!$date || !DateTime::createFromFormat('Y-m-d', $date)) json_response(['success' => false, 'error' => 'Invalid date'], 422);
+            if ($amount <= 0) json_response(['success' => false, 'error' => 'Amount must be > 0'], 422);
+            if (!$reason) json_response(['success' => false, 'error' => 'Reason required'], 422);
+
+            db()->prepare(
+                'INSERT INTO salary_advances (employee_id, given_date, amount, reason, recovery_month, recovery_year, status, created_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            )->execute([$employee_id, $date, $amount, $reason, $recovery_month ?: null, $recovery_year ?: null, 'Pending', $_SESSION['user_id']]);
+
+            log_activity('salary', 'add_advance', "Advance added for employee #$employee_id");
+            json_response(['success' => true]);
+            break;
+        }
+
+        /* ── Update advance ─────────────────────────────────────── */
+        case 'update': {
+            require_perm('edit');
+
+            $id            = (int)($_POST['id'] ?? 0);
+            $employee_id   = (int)($_POST['employee_id'] ?? 0);
+            $date          = trim($_POST['date'] ?? '');
+            $amount        = max(0, (float)($_POST['amount'] ?? 0));
+            $reason        = trim($_POST['reason'] ?? '');
+            $recovery_month = (int)($_POST['recovery_month'] ?? 0);
+            $recovery_year = (int)($_POST['recovery_year'] ?? 0);
+
+            if (!$id) json_response(['success' => false, 'error' => 'Missing id'], 422);
+            if (!$employee_id) json_response(['success' => false, 'error' => 'Employee required'], 422);
+            if (!$date) json_response(['success' => false, 'error' => 'Date required'], 422);
+            if ($amount <= 0) json_response(['success' => false, 'error' => 'Amount must be > 0'], 422);
+
+            db()->prepare(
+                'UPDATE salary_advances SET employee_id=?, given_date=?, amount=?, reason=?, recovery_month=?, recovery_year=?
+                 WHERE id=?'
+            )->execute([$employee_id, $date, $amount, $reason, $recovery_month ?: null, $recovery_year ?: null, $id]);
+
+            log_activity('salary', 'update_advance', "Advance #$id updated");
+            json_response(['success' => true]);
+            break;
+        }
+
+        /* ── Delete advance ─────────────────────────────────────── */
+        case 'delete': {
+            require_perm('delete');
+            $id = (int)($_POST['id'] ?? 0);
+            if (!$id) json_response(['success' => false, 'error' => 'Missing id'], 422);
+
+            db()->prepare('DELETE FROM salary_advances WHERE id=?')->execute([$id]);
+            log_activity('salary', 'delete_advance', "Advance #$id deleted");
+            json_response(['success' => true]);
+            break;
+        }
+
+        /* ── Export CSV (advances) ──────────────────────────────── */
+        case 'export_csv': {
+            require_perm('view');
+
+            $search      = trim($_GET['search'] ?? '');
+            $employee_id = (int)($_GET['employee_id'] ?? 0);
+            $status      = trim($_GET['status'] ?? '');
+            $from        = trim($_GET['from'] ?? '');
+            $to          = trim($_GET['to'] ?? '');
+            $sort_col    = $_GET['sort_col'] ?? 'given_date';
+            $sort_dir    = strtoupper($_GET['sort_dir'] ?? 'DESC');
+
+            $allowed_sorts = ['id', 'given_date', 'amount', 'status', 'reason'];
+            if (!in_array($sort_col, $allowed_sorts)) $sort_col = 'given_date';
+            if (!in_array($sort_dir, ['ASC', 'DESC'])) $sort_dir = 'DESC';
+
+            $cond   = '1=1';
+            $params = [];
+
+            if ($search !== '') {
+                $cond .= ' AND (e.full_name LIKE ? OR e.emp_code LIKE ? OR sa.reason LIKE ?)';
+                $like = "%$search%";
+                $params = [$like, $like, $like];
+            }
+            if ($employee_id) {
+                $cond .= ' AND sa.employee_id = ?';
+                $params[] = $employee_id;
+            }
+            if ($status !== '' && in_array($status, ['Pending', 'Approved', 'Recovered'])) {
+                $cond .= ' AND sa.status = ?';
+                $params[] = $status;
+            }
+            if ($from) {
+                $cond .= ' AND sa.given_date >= ?';
+                $params[] = $from;
+            }
+            if ($to) {
+                $cond .= ' AND sa.given_date <= ?';
+                $params[] = $to;
+            }
+
+            $stmt = db()->prepare("
+                SELECT sa.given_date AS date, sa.amount, sa.reason, sa.status,
+                       (sa.amount - COALESCE(sa.recovered_amount, 0)) AS balance,
+                       e.full_name AS employee_name, e.emp_code
+                FROM salary_advances sa
+                JOIN employees e ON e.id = sa.employee_id
+                WHERE $cond
+                ORDER BY sa.$sort_col $sort_dir
+            ");
+            $stmt->execute($params);
+            $rows = $stmt->fetchAll();
+
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="advances_' . date('Y-m-d') . '.csv"');
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['Date', 'Employee', 'Amount', 'Reason', 'Status', 'Balance']);
+            foreach ($rows as $r) {
+                fputcsv($out, [$r['date'], $r['employee_name'], $r['amount'], $r['reason'], $r['status'], $r['balance']]);
+            }
+            fclose($out);
+            exit;
+        }
+
         /* ── List advances (filterable by employee / month) ─────── */
         case 'get_advances': {
             require_perm('view');
